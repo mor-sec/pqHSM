@@ -2128,7 +2128,12 @@ Evidence, in the images built from this commit's Dockerfiles:
 - The seven fuzz targets, 60 s each: 1.1 to 8.9 million runs, no crash. Wycheproof smoke and the legacy oracle pass. pkcs11-check, dev-bypass module: 2502 passed, 11 failed, 157 xfailed, no crash; signed, gated: nist-approved-only 2502 passed, 11 failed, all 11 listed; all-mechanisms 2594 passed, 12 failed, all 12 listed (the nine DIV-057 entries above plus those of 2026-10-06).
 - Durations here (4 cores): lint 31 s, build 19 to 51 s, test 6 to 8 min, ASan 5 min, TSan 7 min, fips-provider 2 to 3 min, coverage 16 s, the signed pkcs11-check 14 to 17 min. GitHub's are measured once Actions are on.
 
-Left for later: publishing the two images and enabling Actions (outward-facing; asked); the release key (`release.yml` imports upstream's `afchine-pubkey.asc`); the docs naming the old images, workflows and `make dist-verify` (`docs/AGD_PRE.md`, `REPRODUCIBLE_BUILD`, the Security Target: 5f); the full REUSE annotation.
+On GitHub (user, 2026-12-02: "yes, enable Actions and publish the images"): Actions enabled; `build-image.yml` (46764018871) and `test-image.yml` (46764027260) dispatched on the branch published `pqhsm-build` and `pqhsm-test`, public with the repository and pulled anonymously. On `ca1dfff`:
+- `CI` (46765249763): all 13 jobs green in 6 min 31 s, start to finish (Q21's open item). The longest jobs: TSan 5 min 29 s, `test` 4 min 34 s and 5 min 3 s, ASan 3 min 37 s; `reproducibility` matched the `build` job's artifact.
+- Wycheproof smoke (pull request, 46765249510) and the full run (46765330374); fuzz, 300 s per target (46765322580).
+- pkcs11-check, full corpus (46765311848, 38 min): gated, nist-approved-only 93580 tests, 11 failed, all 11 listed; all-mechanisms 93711 tests, 12 failed, all 12 listed; no crash.
+
+Left for later: the release key (`release.yml` imports upstream's `afchine-pubkey.asc`); the docs naming the old images, workflows and `make dist-verify` (`docs/AGD_PRE.md`, `REPRODUCIBLE_BUILD`, the Security Target: 5f); the full REUSE annotation.
 
 ### Slice 5e review (architecture-critic, 2026-12-02)
 
