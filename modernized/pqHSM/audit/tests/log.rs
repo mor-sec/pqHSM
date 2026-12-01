@@ -454,7 +454,11 @@ fn two_simultaneous_opens_of_one_base_get_adjacent_files_that_each_verify() {
                 let log = AuditLog::open(&base, &KEY).unwrap();
                 let actor = format!("CN=opener{t}");
                 for _ in 0..EACH {
-                    log.append(&Event { actor: Some(actor.as_bytes()), ..SIGN }).unwrap();
+                    log.append(&Event {
+                        actor: Some(actor.as_bytes()),
+                        ..SIGN
+                    })
+                    .unwrap();
                 }
                 log.path().to_path_buf()
             })

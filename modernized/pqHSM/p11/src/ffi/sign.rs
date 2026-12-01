@@ -1751,7 +1751,11 @@ mod tests {
             for hedge in [0, 1, 2, 3, c_ulong::MAX] {
                 for ctx_len in [0, 1, 255, 256, 300, c_ulong::MAX] {
                     for null_ctx in [false, true] {
-                        let ctx = if null_ctx { 0 } else { scratch.as_ptr() as c_ulong };
+                        let ctx = if null_ctx {
+                            0
+                        } else {
+                            scratch.as_ptr() as c_ulong
+                        };
                         let mut block = [hedge, ctx, ctx_len];
                         for n in [0, 2 * UL, 3 * UL - 1, 3 * UL, 4 * UL] {
                             let m = Mech {
@@ -1763,10 +1767,16 @@ mod tests {
                             // SAFETY: n <= the block's bytes when n <= 3 * UL; past it the
                             // arm reads only the first three ulongs
                             let r = unsafe { params(&m, &mut op, tok, 0) };
-                            let at = format!("mech {mech:#x} hedge {hedge} len {ctx_len} null {null_ctx} n {n}");
+                            let at = format!(
+                                "mech {mech:#x} hedge {hedge} len {ctx_len} null {null_ctx} n {n}"
+                            );
                             if n < 3 * UL {
                                 // a shorter block is no block: nothing recorded
-                                assert_eq!((r, op.ctx.is_none(), op.toolong, op.hedge), (Ok(()), true, false, 0), "{at}");
+                                assert_eq!(
+                                    (r, op.ctx.is_none(), op.toolong, op.hedge),
+                                    (Ok(()), true, false, 0),
+                                    "{at}"
+                                );
                                 continue;
                             }
                             if hedge > 2 {
@@ -1774,13 +1784,21 @@ mod tests {
                                 continue;
                             }
                             if ctx_len > 255 {
-                                assert_eq!((r, op.toolong, op.ctx.is_none()), (Ok(()), true, true), "{at}");
+                                assert_eq!(
+                                    (r, op.toolong, op.ctx.is_none()),
+                                    (Ok(()), true, true),
+                                    "{at}"
+                                );
                             } else if ctx_len != 0 && null_ctx {
                                 assert_eq!(r, Err(MECHANISM_PARAM_INVALID), "{at}");
                                 continue;
                             } else {
                                 assert_eq!(r, Ok(()), "{at}");
-                                assert_eq!(op.ctx.as_deref(), Some(&scratch[..ctx_len as usize]), "{at}");
+                                assert_eq!(
+                                    op.ctx.as_deref(),
+                                    Some(&scratch[..ctx_len as usize]),
+                                    "{at}"
+                                );
                             }
                             assert_eq!(op.hedge, hedge, "{at}");
                         }
@@ -1789,11 +1807,19 @@ mod tests {
             }
             // the fuzzer's property 5: a NULL pParameter is no block, whatever its length says
             for n in [0, 2 * UL, 3 * UL, 4 * UL] {
-                let m = Mech { mechanism: mech, param: std::ptr::null_mut(), param_len: n as c_ulong };
+                let m = Mech {
+                    mechanism: mech,
+                    param: std::ptr::null_mut(),
+                    param_len: n as c_ulong,
+                };
                 let mut op = Op { mech, ..Op::IDLE };
                 // SAFETY: a null parameter, which the arm checks before reading
                 let r = unsafe { params(&m, &mut op, tok, 0) };
-                assert_eq!((r, op.ctx.is_none(), op.toolong, op.hedge), (Ok(()), true, false, 0), "null, n {n}");
+                assert_eq!(
+                    (r, op.ctx.is_none(), op.toolong, op.hedge),
+                    (Ok(()), true, false, 0),
+                    "null, n {n}"
+                );
             }
         }
     }

@@ -455,10 +455,16 @@ fn a_pending_object_is_in_no_image_and_no_find_div071() {
         .unwrap();
     let o = t.object_add(4, 31, Some(b"o"), &[9; 16], b"", 0).unwrap();
     let mine = all(&t);
-    assert!(mine.contains(&o) && !mine.contains(&p) && !mine.contains(&k), "{mine:?}");
+    assert!(
+        mine.contains(&o) && !mine.contains(&p) && !mine.contains(&k),
+        "{mine:?}"
+    );
     for login in [false, true] {
         let hs = reread(login);
-        assert!(!hs.contains(&p) && !hs.contains(&k), "login {login}: {hs:?}");
+        assert!(
+            !hs.contains(&p) && !hs.contains(&k),
+            "login {login}: {hs:?}"
+        );
     }
     t.object_publish(&[p, k]).unwrap();
     assert!(reread(false).contains(&p));
@@ -489,7 +495,11 @@ fn a_failed_publish_drops_and_records_destroy_div071() {
     let dir = tempfile::tempdir().unwrap();
     let path = start(dir.path(), "user_base");
     let codes = Arc::new(Mutex::new(Vec::new()));
-    let t = Token::load(&path, platform_with(dir.path(), Box::new(Codes(codes.clone())))).unwrap();
+    let t = Token::load(
+        &path,
+        platform_with(dir.path(), Box::new(Codes(codes.clone()))),
+    )
+    .unwrap();
     t.login(Role::User, USER_PIN).unwrap();
     let a = t
         .object_add_pending(2, 3, Some(b"a"), &[1; 8], b"", 0)
@@ -553,16 +563,23 @@ fn a_full_token_is_written_and_read_back() {
             (4, 31, (i as u32).to_le_bytes().repeat(4)) // CKO_SECRET_KEY, CKK_AES
         };
         let label = format!("cap-{i}");
-        t.object_add(class, key_type, Some(label.as_bytes()), &value, b"", 0).unwrap();
+        t.object_add(class, key_type, Some(label.as_bytes()), &value, b"", 0)
+            .unwrap();
         added.push((label, value));
     }
     assert_eq!(added.iter().filter(|(_, v)| v.len() == 12000).count(), 8);
     // test_token_capacity.c (#125 I1): DEVICE_MEMORY, not HOST_MEMORY
-    assert_eq!(t.object_add(4, 31, Some(b"one-more"), &[0; 16], b"", 0), Err(Rv::DEVICE_MEMORY));
+    assert_eq!(
+        t.object_add(4, 31, Some(b"one-more"), &[0; 16], b"", 0),
+        Err(Rv::DEVICE_MEMORY)
+    );
     t.close();
     let t = Token::load(&path, platform(dir.path())).unwrap();
     t.login(Role::User, USER_PIN).unwrap();
-    assert_eq!(t.object_find(None, None, 2048).unwrap().0.len(), pqhsm_token::store::MAX_OBJECTS);
+    assert_eq!(
+        t.object_find(None, None, 2048).unwrap().0.len(),
+        pqhsm_token::store::MAX_OBJECTS
+    );
     for (label, value) in &added {
         let (hs, _) = t.object_find(None, Some(label.as_bytes()), 2).unwrap();
         assert_eq!(hs.len(), 1, "{label}");

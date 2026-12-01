@@ -340,13 +340,24 @@ mod tests {
         // The names, in order, and the secret keys' rows, as tools/pkiops.c had them (copied when
         // slice 5d moved it to legacy/, so the default suite reads nothing there).
         const C_NAMES: [&str; 9] = [
-            "composite", "ecdsa-p256", "ecdsa-p384", "rsa-pss", "rsa-pkcs1", "ed25519", "ml-dsa-44",
-            "ml-dsa-65", "ml-dsa-87",
+            "composite",
+            "ecdsa-p256",
+            "ecdsa-p384",
+            "rsa-pss",
+            "rsa-pkcs1",
+            "ed25519",
+            "ml-dsa-44",
+            "ml-dsa-65",
+            "ml-dsa-87",
         ];
         assert_eq!(C_NAMES, ALG.map(|r| r.name.to_str().unwrap()));
         // `[PKIOPS_SKEY_AES128] = { "aes128", CKK_AES_, 0x1080UL, 16, 1 },`: name, keygen, length
-        const C_SKEYS: [(&str, c_ulong, c_ulong); 4] =
-            [("aes128", 0x1080, 16), ("aes256", 0x1080, 32), ("hmac", 0x0350, 32), ("rsa-oaep", 0, 0)];
+        const C_SKEYS: [(&str, c_ulong, c_ulong); 4] = [
+            ("aes128", 0x1080, 16),
+            ("aes256", 0x1080, 32),
+            ("hmac", 0x0350, 32),
+            ("rsa-oaep", 0, 0),
+        ];
         assert_eq!(C_SKEYS.len(), SKEY.len());
         for ((name, keygen, len), k) in C_SKEYS.iter().zip(&SKEY) {
             assert_eq!(*name, k.name.to_str().unwrap());

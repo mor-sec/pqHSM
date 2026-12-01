@@ -201,7 +201,11 @@ unsafe extern "C" {
 /// 0 with feature `all-mechanisms`. By its C name: pqhsm-service reads it too.
 #[allow(non_upper_case_globals)]
 #[unsafe(no_mangle)]
-pub static fhsm_build_fips_strict: c_int = if cfg!(feature = "all-mechanisms") { 0 } else { 1 };
+pub static fhsm_build_fips_strict: c_int = if cfg!(feature = "all-mechanisms") {
+    0
+} else {
+    1
+};
 
 /// The audit switch (C's FHSM_AUDIT_MANDATORY): off only with feature `audit-optional`.
 pub const AUDIT_MANDATORY: bool = !cfg!(feature = "audit-optional");

@@ -57,7 +57,9 @@ fn filled() -> *mut u8 {
 
 fn intact(p: *const u8) -> bool {
     // SAFETY: still allocated: the callers check only while it is parked
-    unsafe { std::slice::from_raw_parts(p, 32) }.iter().all(|&b| b == 0xA5)
+    unsafe { std::slice::from_raw_parts(p, 32) }
+        .iter()
+        .all(|&b| b == 0xA5)
 }
 
 fn free(p: *mut u8) {
@@ -100,7 +102,11 @@ fn values_are_released_at_once_or_parked_until_the_last_shared_call_leaves() {
         assert_eq!(retired(), 1, "SHARED call: release parked");
         assert!(intact(v), "SHARED call: parked value intact");
     }
-    assert_eq!(retired(), 1, "another call in flight: leaving does not drain");
+    assert_eq!(
+        retired(),
+        1,
+        "another call in flight: leaving does not drain"
+    );
     assert!(intact(v), "another call in flight: value intact");
     out.wait();
     holder.join().unwrap();
@@ -118,7 +124,11 @@ fn values_are_released_at_once_or_parked_until_the_last_shared_call_leaves() {
             free(filled());
             assert_eq!(retired(), 0, "nested in EXCLUSIVE: released at once");
         }
-        assert_eq!(mode(), EXCLUSIVE, "nested exit: the outer call still holds the lock");
+        assert_eq!(
+            mode(),
+            EXCLUSIVE,
+            "nested exit: the outer call still holds the lock"
+        );
     }
     assert_eq!(mode(), NONE, "outer exit");
 }

@@ -66,10 +66,23 @@ pub unsafe extern "C" fn fhsm_state_latch_error(reason: *const c_char) {
         reason
     };
     // The latch's own record: nothing to suppress, so its result is not used.
-    let kv = [c"to".as_ptr(), c"ERROR".as_ptr(), c"reason".as_ptr(), reason];
+    let kv = [
+        c"to".as_ptr(),
+        c"ERROR".as_ptr(),
+        c"reason".as_ptr(),
+        reason,
+    ];
     // SAFETY: reason is "(none)" or, by the caller's contract, NUL-terminated; two pairs
     unsafe {
-        pqhsm_audit_event_v(EV_STATE_TRANSITION, -1, -1, 0, FUNCTION_FAILED, kv.as_ptr(), 2)
+        pqhsm_audit_event_v(
+            EV_STATE_TRANSITION,
+            -1,
+            -1,
+            0,
+            FUNCTION_FAILED,
+            kv.as_ptr(),
+            2,
+        )
     };
 }
 

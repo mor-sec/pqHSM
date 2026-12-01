@@ -922,8 +922,14 @@ fn login_reads_exactly_the_pin_length() {
     // SAFETY: two fresh anonymous pages, the second made unreadable; unmapped at the end
     unsafe {
         let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
-        let m = libc::mmap(null_mut(), 2 * page, libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
+        let m = libc::mmap(
+            null_mut(),
+            2 * page,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        );
         assert_ne!(m, libc::MAP_FAILED);
         let m = m.cast::<u8>();
         assert_eq!(libc::mprotect(m.add(page).cast(), page, libc::PROT_NONE), 0);
@@ -931,15 +937,27 @@ fn login_reads_exactly_the_pin_length() {
         assert_eq!(fhsm_token_load(p.as_ptr(), &mut t), 0);
         let mut stray = USER_PIN.to_vec();
         stray.push(b'X');
-        assert_eq!(fhsm_token_login(t, 2, stray.as_ptr().cast(), n), 0, "PIN then a stray byte");
+        assert_eq!(
+            fhsm_token_login(t, 2, stray.as_ptr().cast(), n),
+            0,
+            "PIN then a stray byte"
+        );
         fhsm_token_logout(t);
         let edge = m.add(page - n);
         std::ptr::copy_nonoverlapping(USER_PIN.as_ptr(), edge, n);
-        assert_eq!(fhsm_token_login(t, 2, edge.cast(), n), 0, "PIN ending at an unreadable page");
+        assert_eq!(
+            fhsm_token_login(t, 2, edge.cast(), n),
+            0,
+            "PIN ending at an unreadable page"
+        );
         fhsm_token_logout(t);
         let mut wrong = USER_PIN.to_vec();
         wrong[n - 1] ^= 1;
-        assert_eq!(fhsm_token_login(t, 2, wrong.as_ptr().cast(), n), 0xA0, "wrong PIN, same length");
+        assert_eq!(
+            fhsm_token_login(t, 2, wrong.as_ptr().cast(), n),
+            0xA0,
+            "wrong PIN, same length"
+        );
         fhsm_token_close(t);
         libc::munmap(m.cast(), 2 * page);
     }
