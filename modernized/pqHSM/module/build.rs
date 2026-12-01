@@ -8,6 +8,9 @@ fn main() {
     // libgcc_s.so.1). rustc names -lgcc_s itself; lld takes the archive's definitions over the
     // shared ones, and --as-needed then drops libgcc_s.
     println!("cargo:rustc-cdylib-link-arg=-Wl,--whole-archive,-lgcc_eh,--no-whole-archive");
-    // An unresolved symbol fails the link, not the first dlopen (review L3).
-    println!("cargo:rustc-cdylib-link-arg=-Wl,-z,defs");
+    // An unresolved symbol fails the link, not the first dlopen (review L3). Not under a sanitizer
+    // (scripts/sanitize.sh): the runtime's symbols come from the instrumented executable.
+    if std::env::var_os("CARGO_CFG_SANITIZE").is_none() {
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-z,defs");
+    }
 }

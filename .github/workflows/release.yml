@@ -5,7 +5,7 @@
 #
 #   1. Verify the tag is GPG-signed by an approved maintainer.
 #   2. Build the .so reproducibly inside the pinned Docker image
-#      ghcr.io/<owner>/freehsm-c-build:debian13-20261006-rust1.99.1
+#      ghcr.io/<owner>/pqhsm-build:debian13-20261006-rust1.99.1-nightly2026-11-10
 #      (built by .github/workflows/build-image.yml from Dockerfile.build).
 #   3. Sign the digest, embed it, re-sign.
 #   4. Produce source tarball + binary tarball.
@@ -31,7 +31,7 @@ jobs:
     permissions:
       contents: write
     container:
-      image: ghcr.io/${{ github.repository_owner }}/freehsm-c-build:debian13-20261006-rust1.99.1
+      image: ghcr.io/${{ github.repository_owner }}/pqhsm-build:debian13-20261006-rust1.99.1-nightly2026-11-10
       options: --user root
     steps:
       - uses: actions/checkout@v7
@@ -66,58 +66,23 @@ jobs:
             exit 1
           }
 
-      - name: Build reproducibly
-        env:
-          # Inert here: the Makefile reads SOURCE_DATE_EPOCH only in the
-          # `dist` target (tar mtime), and the .so gets its determinism from
-          # REPRO_FLAGS, which redact __DATE__/__TIME__ outright. It also
-          # contradicts the image's own ENV (1735689600). Left untouched in
-          # this commit, which is about the swallowed failure below; see
-          # docs/ROADMAP.md for the reproducibility anchor that has to
-          # settle it.
-          SOURCE_DATE_EPOCH: '1717977600'
+      # `make` builds and signs (sign_module.sh on the module and the service). The image's
+      # SOURCE_DATE_EPOCH is the one baseline.yml built the reference under.
+      - name: Build and sign reproducibly
         run: |
-          # Defensive : restore the exec bit in case actions/checkout
-          # dropped it on the way in. The release container is one of
-          # the few places where shell scripts must actually run.
-          chmod +x scripts/*.sh tests/*.sh tests/wycheproof/*.sh \
-                   tests/wycheproof/*.py 2>/dev/null || true
-          make clean
           make
-          test -f libfreehsm.so
+          cp out/libpqhsm.so libpqhsm.so
 
-      # Signing is not a nicety here and its failure must not be a warning.
-      #
-      # This step used to read
-      #     make integrity || echo "WARN: ... (expected outside Docker image)"
-      # and the parenthetical was false: this job runs INSIDE the image
-      # (see `container:` above), so there is no "outside" for it to excuse.
-      # What the `||` actually did was publish an UNSIGNED module whenever
-      # signing failed, for any reason. An unsigned module carries the
-      # all-zero .fhsm_digest, so do_verify() returns INTEGRITY_FAILED and
-      # C_Initialize refuses -- the release would be a brick, shipped
-      # silently, with a digest computed over it as if all were well.
-      - name: Sign the module
-        run: make integrity
-
-      # And then check the property, not the command. `make integrity` runs
-      # scripts/sign_module.sh, which exits 3 -- not 0 -- when the module is
-      # ALREADY signed, so a zero exit is not by itself the assurance wanted
-      # here. Read the section back instead: it is the same question a
-      # relying party would ask of the published file.
-      # readelf and objcopy come from binutils, od from coreutils -- both are
-      # in Dockerfile.build's install list. `xxd` is NOT: on Debian trixie it
-      # is its own package, and the first draft of this step used it, which
-      # would have failed every release with a verification unable to run.
-      # Checked against the Dockerfile rather than assumed.
+      # Check the property, not the command: read the section back, the same question a relying
+      # party would ask of the published file.
       - name: Verify the module is really signed
         run: |
-          readelf -SW libfreehsm.so | grep -q '\.fhsm_digest' || {
+          readelf -SW libpqhsm.so | grep -q '\.fhsm_digest' || {
               echo "::error::no .fhsm_digest section in the release artefact"
               exit 1
           }
           d=$(objcopy --dump-section .fhsm_digest=/dev/stdout \
-                      libfreehsm.so /dev/null 2>/dev/null \
+                      libpqhsm.so /dev/null 2>/dev/null \
               | od -An -tx1 -v | tr -d ' \n')
           case "$d" in
             "")      echo "::error::.fhsm_digest section is empty"; exit 1 ;;
@@ -140,13 +105,9 @@ jobs:
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           V="${TAG#v}"
-          HDR=$(awk -F'"' '/FHSM_VERSION_STRING/{print $2; exit}' include/fhsm_common.h)
-          # Defensive: the -FIPS suffix was dropped from the header in
-          # v2.0.0. Comparing raw would have failed this release on its
-          # first attempt back when the suffix was there.
-          HDR="${HDR%-FIPS}"
+          HDR=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' modernized/pqHSM/Cargo.toml)
           if [ "$V" != "$HDR" ]; then
-            echo "::error::tag $TAG says v$V, include/fhsm_common.h says $HDR"
+            echo "::error::tag $TAG says v$V, modernized/pqHSM/Cargo.toml says $HDR"
             exit 1
           fi
           REF="dist/refs/v${V}.sha256"
@@ -157,7 +118,7 @@ jobs:
             exit 1
           fi
           ref=$(awk '{print $1}' "$REF")
-          got=$(sha256sum libfreehsm.so | awk '{print $1}')
+          got=$(sha256sum libpqhsm.so | awk '{print $1}')
           echo "reference : $ref"
           echo "this build: $got"
           if [ "$ref" != "$got" ]; then
@@ -171,8 +132,7 @@ jobs:
 
       - name: Compute digests
         run: |
-          sha256sum libfreehsm.so > libfreehsm.so.sha256
-          sha256sum tests/test_smoke   > test_smoke.sha256
+          sha256sum libpqhsm.so > libpqhsm.so.sha256
 
       - name: Build source tarball
         run: |
@@ -181,24 +141,24 @@ jobs:
           # git archive only knows tar (or tar.gz/zip) natively. Pipe through
           # xz for .tar.xz output.
           git archive --format=tar \
-              --prefix="freehsm-c-${TAG}/" \
+              --prefix="pqhsm-${TAG}/" \
               HEAD \
-            | xz -9 > dist/freehsm-c-${TAG}-src.tar.xz
+            | xz -9 > dist/pqhsm-${TAG}-src.tar.xz
           # Compute sha256 from inside dist/ so the .sha256 file references
           # the basename only -- downstream users can run
           # `sha256sum -c file.sha256` without recreating the dist/ directory.
-          ( cd dist && sha256sum "freehsm-c-${TAG}-src.tar.xz" > "freehsm-c-${TAG}-src.tar.xz.sha256" )
+          ( cd dist && sha256sum "pqhsm-${TAG}-src.tar.xz" > "pqhsm-${TAG}-src.tar.xz.sha256" )
 
       - name: Build binary tarball
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
-          mkdir -p dist/freehsm-c-${TAG}/lib dist/freehsm-c-${TAG}/include
-          cp libfreehsm.so dist/freehsm-c-${TAG}/lib/
-          cp include/*.h         dist/freehsm-c-${TAG}/include/
-          cp NOTICE LICENSE README.md CHANGELOG.md SECURITY.md dist/freehsm-c-${TAG}/
-          tar -cJf dist/freehsm-c-${TAG}-bin.tar.xz \
-              -C dist freehsm-c-${TAG}
-          ( cd dist && sha256sum "freehsm-c-${TAG}-bin.tar.xz" > "freehsm-c-${TAG}-bin.tar.xz.sha256" )
+          mkdir -p dist/pqhsm-${TAG}/lib dist/pqhsm-${TAG}/bin
+          cp out/libpqhsm.so dist/pqhsm-${TAG}/lib/
+          cp out/pqhsm-* dist/pqhsm-${TAG}/bin/
+          cp -r NOTICE LICENSE LICENSES README.md SECURITY.md dist/pqhsm-${TAG}/
+          tar -cJf dist/pqhsm-${TAG}-bin.tar.xz \
+              -C dist pqhsm-${TAG}
+          ( cd dist && sha256sum "pqhsm-${TAG}-bin.tar.xz" > "pqhsm-${TAG}-bin.tar.xz.sha256" )
 
       - name: GPG-sign artefacts
         env:
@@ -245,5 +205,5 @@ jobs:
             dist/*.tar.xz
             dist/*.sha256
             dist/*.asc
-            libfreehsm.so
-            libfreehsm.so.sha256
+            libpqhsm.so
+            libpqhsm.so.sha256

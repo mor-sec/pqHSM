@@ -198,8 +198,11 @@ unsafe extern "C" {
 }
 
 /// The build profile (slice 5a; was p11/shim/build_config.c): 1 in the nist-approved-only build,
-/// 0 with feature `all-mechanisms`. By its C name: pqhsm-service reads it too.
+/// 0 with feature `all-mechanisms`. By its C name: pqhsm-service reads it too. `#[used]` keeps it in
+/// the symbol table, where scripts/run_pkcs11_check.sh reads the profile of the module it measures;
+/// without it the reads are folded and the linker drops it (slice 5e).
 #[allow(non_upper_case_globals)]
+#[used]
 #[unsafe(no_mangle)]
 pub static fhsm_build_fips_strict: c_int = if cfg!(feature = "all-mechanisms") {
     0

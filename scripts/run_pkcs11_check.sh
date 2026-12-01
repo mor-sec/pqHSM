@@ -232,8 +232,8 @@ MODULE_SHA="$(sha256sum "$MODULE" 2>/dev/null | awk '{print $1}')"
 # is refused, because that one is always a mistake.
 STALE=""
 if [ -z "${FHSM_ALLOW_STALE_MODULE:-}" ]; then
-    NEWER="$(find src include scripts Makefile -newer "$MODULE" \
-                  \( -name '*.c' -o -name '*.h' -o -name '*.py' -o -name 'Makefile' \) \
+    NEWER="$(find modernized/pqHSM scripts Makefile -name 'target*' -prune -o -newer "$MODULE" \
+                  \( -name '*.rs' -o -name 'Cargo.*' -o -name '*.py' -o -name 'Makefile' \) \
                   -print 2>/dev/null | head -5)"
     if [ -n "$NEWER" ]; then
         STALE="yes"
@@ -242,7 +242,7 @@ if [ -z "${FHSM_ALLOW_STALE_MODULE:-}" ]; then
         echo "$NEWER" | sed 's/^/  newer: /' >&2
         echo "" >&2
         echo "  Measuring it would describe a binary that no longer exists." >&2
-        echo "  Run: make && make integrity" >&2
+        echo "  Run: make" >&2
         echo "" >&2
         echo "  If the module is deliberately from elsewhere -- a released" >&2
         echo "  artefact, another machine -- set FHSM_ALLOW_STALE_MODULE=1," >&2

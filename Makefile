@@ -41,10 +41,15 @@ RELINK    = ln -sfn $(2) $(dir $(1)).$(notdir $(1)).tmp && mv -Tf $(dir $(1)).$(
 .PHONY: all build sign test test-tools install uninstall clean
 all: sign
 
-# Cargo knows what changed; make asks it every time.
+# Cargo knows what changed; make asks it every time. The checkout's path is remapped, so two
+# checkouts build the same bytes (CI's reproducibility job); only here, as a RUSTFLAGS change
+# makes Cargo rebuild everything in that target dir.
+# The caller's RUSTFLAGS are replaced, not extended: a --cfg feature="dev-bypass" there would get
+# past `override FEATURES` into a signed module (review M2).
+REPRO := env -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_RUSTFLAGS RUSTFLAGS="--remap-path-prefix=$(CURDIR)=/pqhsm"
 build:
-	+$(CARGO) --target-dir $(WS)/target-release -p pqhsm-module -p pqhsm-service $(call MODFEAT,$(FEATURES))
-	+$(CARGO) --target-dir $(WS)/target-release -p pqhsm-cli -p pqhsm-audit-verify
+	+$(REPRO) $(CARGO) --target-dir $(WS)/target-release -p pqhsm-module -p pqhsm-service $(call MODFEAT,$(FEATURES))
+	+$(REPRO) $(CARGO) --target-dir $(WS)/target-release -p pqhsm-cli -p pqhsm-audit-verify
 
 # Fresh copies each time: scripts/sign_module.sh refuses a module already signed.
 sign: build
@@ -68,20 +73,21 @@ test:
 
 # The suites that drive the tools and the service (tests/*.sh), as the hybrid ran them on the Rust
 # (legacy/hybrid/harness/inner.sh): all-mechanisms, which the service needs (DIV-081) and so do
-# the composite keys, dev-bypass, in a directory laid out as they expect. The audit switch's
-# optional side needs a second build: slice 5e's.
+# the composite keys, dev-bypass, in a directory laid out as they expect. AUDIT=optional builds
+# that side and runs the audit switch's other half (CI: make AUDIT=optional test-tools
+# SUITES=audit_switch).
 ST    := out/stage
 STDEV := $(WS)/target-tools/release
-SUITES := fhsm_crypt_cli pki_tools_algs audit_switch service_guards service_budget service_public revocation_db ocsp_delegated
+SUITES ?= fhsm_crypt_cli pki_tools_algs audit_switch service_guards service_budget service_public revocation_db ocsp_delegated
 test-tools:
-	+$(CARGO) --target-dir $(WS)/target-tools -p pqhsm-module -p pqhsm-service $(call MODFEAT,dev-bypass all-mechanisms)
+	+$(CARGO) --target-dir $(WS)/target-tools -p pqhsm-module -p pqhsm-service $(call MODFEAT,dev-bypass all-mechanisms $(filter audit-optional,$(FEATURES)))
 	+$(CARGO) --target-dir $(WS)/target-tools -p pqhsm-cli
 	@mkdir -p $(ST)/tools $(ST)/service
 	cp $(STDEV)/libpqhsm_module.so $(ST)/libfreehsm.so
 	cp $(STDEV)/pqhsm-service $(ST)/service/fhsm-service
 	for t in $(TOOLS); do cp $(STDEV)/fhsm-$$t $(ST)/tools/fhsm-$$t || exit 1; done
 	ln -sfn ../../tests $(ST)/tests
-	@cd $(ST) && failed=; for s in $(SUITES); do a=; [ $$s = audit_switch ] && a=mandatory; \
+	@cd $(ST) && failed=; for s in $(SUITES); do a=; [ $$s = audit_switch ] && a=$(AUDIT); \
 	    LD_LIBRARY_PATH=.:$(OPENSSL_PREFIX)/lib64:$(OPENSSL_PREFIX)/lib sh tests/$$s.sh $$a < /dev/null > $$s.log 2>&1 || \
 	    { failed="$$failed $$s"; tail -5 $$s.log; }; done; \
 	[ -z "$$failed" ] || { echo "tool suites failed:$$failed (logs in $(ST))"; exit 1; }; \

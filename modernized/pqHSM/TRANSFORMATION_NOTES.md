@@ -2086,3 +2086,64 @@ Left for later: CI still calls the C build and `hybrid.mk` (5e rewrites it; Acti
 | L5 | `.gitignore` missed the legacy build's outputs; an empty `tests-support/` was left | Both fixed |
 | L6 | The module still built the staticlib only the hybrid linked | `crate-type = ["cdylib", "rlib"]` |
 | L7 | The golden regeneration messages named scripts that do not run at this commit | They name `0f481e9` |
+
+### Slice 5e: CI and images on Cargo (2026-12-02)
+
+Decision first (user, 2026-12-02): sanitizers on a pinned nightly, for the sanitizer and fuzz jobs only ("Pinned nightly, sanitizer jobs only (Recommended)"); 1.99.1 still builds everything shipped.
+
+| Where | What |
+|---|---|
+| `Dockerfile.build` → image `pqhsm-build` | Rust 1.99.1 as before; the nightly of 2026-11-10 (1.102.0, rustc, cargo, std and rust-src for `-Zbuild-std`, each archive checked against its SHA-256) under `/opt/rust/nightly`; cargo-deny 0.20.2, cargo-fuzz 0.13.2 and `reuse`; the entry point builds with `make` in a copy and hashes the signed outputs. Tag `debian13-20261006-rust1.99.1-nightly2026-11-10`, which `build-image.yml` derives and checks every workflow names; `:latest` only from main |
+| `Dockerfile.test` → image `pqhsm-test` | back from `legacy/`, renamed |
+| `ci.yml` | `lint` (rustfmt, clippy in both profiles and with `audit-optional`, cargo-deny, REUSE over pqHSM's own files, the bilingual docs, LICENSE and NOTICE, the code points, the generated mechanism table); `build` in both profiles (make, the ABI report against `testdata/abi`, `install_check.sh` with the tampered copy); `test` in both profiles (`make test`) and the audit switch's optional side; `sanitizers` (ASan, TSan: `scripts/sanitize.sh`); `fips-provider` (Debian's provider, `tests/abi` against the signed module in `FIPS=1` mode, the installed service to `/health`); `coverage` (the matrix, permissive and strict, in `pqhsm-test`, on the `test` job's dev-bypass module); `gui-smoke`; `reproducibility` (below) |
+| `pkcs11-check.yml`, `wycheproof.yml` | the dev-bypass Rust module for the unsigned runs (the release one ignores the bypass), the signed `make` output for the gated ones; Wycheproof's smoke job now runs on pull requests (its `if: push` matched no trigger, so it had never run) |
+| `fuzz.yml` | cargo-fuzz over the seven Rust targets (core 3, token 2, pki 2), seeded from `fuzz/corpus` and the crates' `seeds/` |
+| `baseline.yml`, `release.yml` | the version from the workspace, `make` (which signs), `out/libpqhsm.so`; the bin tarball carries `out/`'s module and binaries |
+| Deleted | `mirror.yml` (upstream's mirrors), `dist-verify.yml` (`make dist-verify`, retired with 5d) |
+| New | `legacy.yml` (by hand: `make -C legacy all tests`); `scripts/sanitize.sh`, `scripts/tsan.supp`; `scripts/check_mech_codepoints.py` back at the root, over the Rust's `const CK*_` |
+
+Reproducibility: the top-level `Makefile` builds the signed outputs with `RUSTFLAGS` set to exactly `--remap-path-prefix=<checkout>=/pqhsm` (the caller's flags replaced, review M2). The CI job rebuilds in another directory and compares with the `build` job's artifact, from another runner.
+
+Found while verifying (each job's `run:` steps, taken from the YAML, in fresh containers of the two images; `pqHSM-runs/5e`):
+
+| Finding | Resolution |
+|---|---|
+| **ASan: a stack-buffer overflow in the pair-wise self-test.** `selftest` `kem()` gave `EVP_PKEY_encapsulate` a 64-byte secret buffer; OpenSSL writes a key's whole secret whatever it is told, and an RSA key checked as ML-KEM (RSASVE) writes 256. C's `pairwise_mlkem` had the same buffer. Production passes each key its own family; the golden test mixes them on purpose | The sizes are asked first and an oversized secret refused before anything is written: FUNCTION_FAILED, C's result, so the golden holds. `evp.rs` `kem_export` has the pattern with its own ML-KEM-768 key only |
+| The pkcs11-check gate reads the profile from the module's `fhsm_build_fips_strict`; in the Rust build its reads are folded and the linker dropped it | `#[used]`: a local symbol in `.rodata`, the ABI report unchanged |
+| The coverage matrix still asserted C's manufacturer, library name and a readable ECDH secret | DIV-084's strings (the `Manufacturer` line itself, review M8); DIV-057's refusal is the pass |
+| pkcs11-check (signed, both profiles): nine ECDH tests derive `{SENSITIVE: False, EXTRACTABLE: True}` from a sensitive key | DIV-057; each read (CKR_TEMPLATE_INCONSISTENT, nothing else) and listed in `tests/pkcs11_check_known_failures.txt` with the reason |
+| `tests/abi` lines and `test_audit_key_diag`'s child set `OPENSSL_CONF=/dev/null` and the bypass, so under the provider 61 of 64 failed | `check.sh` `FIPS=1` strips both, as `run_fips_tests.sh` ran the C suite; the child honours `FIPS` |
+| The sanitizers could not link the module: `-z defs` refuses the runtime's symbols, which the instrumented executable provides | `module/build.rs` drops it only when `CARGO_CFG_SANITIZE` is set (a nightly build, never signed) |
+| TSan re-executes itself without ASLR; the container's default seccomp refuses `personality(2)` | The sanitizer job's container runs with `seccomp=unconfined` |
+| TSan: `fork_init` forks while another thread is inside the init, which TSan does not follow (the child hangs in its runtime) | It skips itself under `PQHSM_SANITIZER_THREAD`, which only `sanitize.sh thread` sets |
+| TSan reported a race between libcrypto's memcpy and memcmp in `EVP_MAC_fetch` (`audit/tests/props`): OpenSSL 3.5's lock-free reads are invisible without instrumentation | `called_from_lib:libcrypto.so.3`, whose real scope `tsan.supp` states (review M3) |
+| `cargo fuzz run` takes no `--locked` | Dropped |
+| cargo-deny refused six workspace crates' path dependencies as wildcards | `publish = false`, as the other nine |
+| rustfmt had never run: ten files drifted | Formatted with the pinned 1.99.1, in its own commit (`ef5af59`) |
+| A full `reuse lint` lists about 440 files never annotated (upstream's, `analysis/`, the fuzz corpus, a BSD-3-Clause text undeclared) | The job lints pqHSM's own files (`reuse lint-file`); the rest is open |
+
+Evidence, in the images built from this commit's Dockerfiles:
+- `lint`, `build` (both), `test` (both: the Rust suites, `tests/abi` 64 of 64, the GUI's 6, the tool suites 8 of 8), the audit switch's optional side, `fips-provider` (both: `tests/abi` 64 of 64 with the provider loaded, the service to `/health`), `coverage` (29 pass, 0 fail, 4 skip, both modes), `gui-smoke`, ASan and TSan (72 suites each, `fork_init` skipped under TSan) pass.
+- Reproducibility: the `build` job's `libpqhsm.so` `e700128c…` and its seven binaries rebuilt identically in another directory; `baseline.yml`'s two builds (the second from an empty target dir) give the same digest.
+- The seven fuzz targets, 60 s each: 1.1 to 8.9 million runs, no crash. Wycheproof smoke and the legacy oracle pass. pkcs11-check, dev-bypass module: 2502 passed, 11 failed, 157 xfailed, no crash; signed, gated: nist-approved-only 2502 passed, 11 failed, all 11 listed; all-mechanisms 2594 passed, 12 failed, all 12 listed (the nine DIV-057 entries above plus those of 2026-10-06).
+- Durations here (4 cores): lint 31 s, build 19 to 51 s, test 6 to 8 min, ASan 5 min, TSan 7 min, fips-provider 2 to 3 min, coverage 16 s, the signed pkcs11-check 14 to 17 min. GitHub's are measured once Actions are on.
+
+Left for later: publishing the two images and enabling Actions (outward-facing; asked); the release key (`release.yml` imports upstream's `afchine-pubkey.asc`); the docs naming the old images, workflows and `make dist-verify` (`docs/AGD_PRE.md`, `REPRODUCIBLE_BUILD`, the Security Target: 5f); the full REUSE annotation.
+
+### Slice 5e review (architecture-critic, 2026-12-02)
+
+| # | Finding | Resolution |
+|---|---|---|
+| H1 | `baseline.yml`'s second build reused Cargo's target dir: it re-signed the first build | The target dir is removed first; the two builds agree |
+| M1 | The reproducibility job compared two builds in one container | Against the `build` job's artifact, rebuilt in another directory |
+| M2 | `REPRO` appended the caller's `RUSTFLAGS` to the signed build: a `--cfg feature="dev-bypass"` there got past `override FEATURES` | Replaced, not appended; `CARGO_ENCODED_RUSTFLAGS` and `CARGO_BUILD_RUSTFLAGS` unset |
+| M3 | The TSan suppression's comment overstated its narrowness | The comment states its scope; frames there are unsymbolized, so a function match would not hold |
+| M4 | The code-point regex skipped `u32`/`u64`-typed constants | Matched: 251 constants agree (233 before); the unprefixed `rv` codes named as not covered |
+| M5 | The PR's jobs name image tags that do not exist until the images are published; a branch dispatch overwrote `:latest` | The order is: publish both images from the branch, then CI. `:latest` from main only |
+| M6 | Wycheproof, pkcs11-check and fuzz have no pull-request trigger; the smoke job never ran | Smoke on pull requests; the other three dispatched on the branch for the exit evidence |
+| M7 | `dist-verify.yml` deleted while `docs/AGD_PRE.md` sends evaluators to `make dist-verify` | 5f, with the docs (the image's entry point is the outsider's build; `baseline.yml` the reference) |
+| M8 | The manufacturer check matched the library line | The `Manufacturer` line itself |
+| L1 | `sanitize.sh` ran only the workspace, not the two `ffi` suites | All three runs of `make test` |
+| L2 | `release.yml` ships unsigned tarballs when the GPG secret is missing, anchors only the module, ships the nist build's refusing service | Open: release policy, with the key |
+| L3 | `runuser` keeps the container's `HOME` | Not changed: nothing under test writes there (the local runs had an unwritable `HOME` too) |
+| L4 | `Dockerfile.test`'s header is stale and its base unpinned | Open |

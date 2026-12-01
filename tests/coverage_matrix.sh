@@ -209,10 +209,11 @@ color_info "[1/8] Module identity"
 # working correctly. The module's string was fixed to keep the product name;
 # the check was wrong independently and is fixed here.
 out=$(p11 --show-info)
-echo "$out" | grep -q "Simorgh Labs" \
+# DIV-084 (Q18): the module speaks as pqHSM; C said "Simorgh Labs" and "FreeHSM C"
+echo "$out" | grep -qE "^Manufacturer[[:space:]]+pqHSM[[:space:]]*$" \
     && record C_GetInfo "manufacturerID" PASS "manufacturer reported" \
     || record C_GetInfo "manufacturerID" FAIL "manufacturer not found"
-echo "$out" | grep -q "FreeHSM C" \
+echo "$out" | grep -q "pqHSM PKCS#11 module\|pqHSM - TEST MODE" \
     && record C_GetInfo "libraryDescription" PASS "product identified" \
     || record C_GetInfo "libraryDescription" FAIL "product name not found"
 # Not an assertion: report whether this run is in test mode, so a matrix
@@ -400,14 +401,18 @@ ecdh_attempt() {
     p11 --slot 0 --login --pin "$USER_PIN" \
         --derive --mechanism ECDH1-COFACTOR-DERIVE \
         --input-file /tmp/cov-bob.der --output-file /tmp/cov-z.bin \
-        --id 04 >/dev/null 2>&1
+        --id 04 > /tmp/cov-ecdh.log 2>&1
     local rc=$?
     [ "$rc" -eq 0 ] && [ -s /tmp/cov-z.bin ]
 }
+# DIV-057 (RULE-064): pkcs11-tool asks for a readable secret from the sensitive key 04, which
+# pqHSM refuses with CKR_TEMPLATE_INCONSISTENT (C derived it in clear). The refusal is the pass.
 if ecdh_attempt || (sleep 1 && ecdh_attempt); then
-    record C_DeriveKey CKM_ECDH1_DERIVE PASS
+    record C_DeriveKey CKM_ECDH1_DERIVE FAIL "a sensitive base's secret was derived readable (DIV-057)"
+elif grep -q CKR_TEMPLATE_INCONSISTENT /tmp/cov-ecdh.log; then
+    record C_DeriveKey CKM_ECDH1_DERIVE PASS "readable derive from a sensitive key refused (DIV-057)"
 else
-    record C_DeriveKey CKM_ECDH1_DERIVE FAIL
+    record C_DeriveKey CKM_ECDH1_DERIVE FAIL "$(tail -1 /tmp/cov-ecdh.log)"
 fi
 
 # ---- 6. Error paths ----------------------------------------------------

@@ -3,7 +3,7 @@
 # the release module ignores FHSM_INTEGRITY_ALLOW_UNSIGNED). Each program dlopens ./libfreehsm.so
 # and three read tests/vectors/, so each line runs in a fresh directory holding a copy of MODULE
 # and a link to the repository's tests/. Every program runs; exit 1 if any failed, or if a built
-# program neither ran nor is on runs.txt's "built only" line.
+# program neither ran nor is on runs.txt's "built only" line. FIPS=1: see below.
 set -u
 bin=$(cd "$1" && pwd) mod=$2 here=$(cd "$(dirname "$0")" && pwd)
 openssl=${OPENSSL_PREFIX:-/usr/local/ssl}
@@ -12,6 +12,9 @@ mkdir -p "$bin/logs"
 while IFS= read -r line; do
     case $line in ''|'#'*) continue ;; esac
     prog=$(printf '%s' "$line" | sed -n 's|.*\$B/\([a-z_0-9]*\).*|\1|p')
+    # FIPS=1: as scripts/run_fips_tests.sh did, no bypass and the system's OpenSSL config, so the
+    # signed module loads the FIPS provider (CI's fips-provider job)
+    [ -n "${FIPS:-}" ] && line=$(printf '%s' "$line" | sed 's|FHSM_INTEGRITY_ALLOW_UNSIGNED=1 ||g; s|OPENSSL_CONF=/dev/null ||g')
     run=$(mktemp -d)
     cp "$mod" "$run/libfreehsm.so" && ln -s "$here/.." "$run/tests"
     # exported: an assignment before eval does not reach its commands under dash (review M4)

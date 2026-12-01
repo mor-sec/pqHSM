@@ -5,7 +5,7 @@
 # `test-coverage-matrix` and `test-fips-mode` jobs.
 #
 # Output image:
-#   ghcr.io/${{ github.repository_owner }}/freehsm-c-test:debian13-pkcs11-tools
+#   ghcr.io/${{ github.repository_owner }}/pqhsm-test:debian13-pkcs11-tools
 #
 # Triggered:
 #   - On manual dispatch (Actions tab -> "Build Docker test image" -> Run)
@@ -62,7 +62,7 @@ jobs:
           file: Dockerfile.test
           push: true
           tags: |
-            ghcr.io/${{ steps.meta.outputs.owner_lc }}/freehsm-c-test:debian13-pkcs11-tools
-            ghcr.io/${{ steps.meta.outputs.owner_lc }}/freehsm-c-test:latest
+            ghcr.io/${{ steps.meta.outputs.owner_lc }}/pqhsm-test:debian13-pkcs11-tools
+            ${{ github.ref == 'refs/heads/main' && format('ghcr.io/{0}/pqhsm-test:latest', steps.meta.outputs.owner_lc) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

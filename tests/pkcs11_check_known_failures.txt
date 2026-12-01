@@ -36,3 +36,22 @@ all-mechanisms  pkcs11_check/testcases/security/test_padding_oracle.py::TestRSAP
 # 0.2.1 reported as a skip. Open upstream: mingulov/pkcs11-check#49.
 *  pkcs11_check/testcases/ckr/test_ckr_v32_raw.py::TestAsyncErrors::test_async_get_id_no_operation
 *  pkcs11_check/testcases/ckr/test_ckr_v32_raw.py::TestAsyncErrors::test_async_get_id_empty_selector
+
+# DIV-057 (RULE-064; user decision Q14, 2026-11-03): a key derived from a SENSITIVE base is
+
+# SENSITIVE, and a template asking CKA_SENSITIVE FALSE from one is CKR_TEMPLATE_INCONSISTENT. These
+
+# ECDH tests derive with {CKA_SENSITIVE: False, CKA_EXTRACTABLE: True} from a sensitive EC private
+
+# key to read the secret back (pkcs11-check 0.2.3 test_kdf.py _derive_shared); the C derived it in
+
+# clear. Read on 2026-12-02, slice 5e: all nine fail with CKR_TEMPLATE_INCONSISTENT and nothing else.
+*  pkcs11_check/testcases/test_ecdh_extended.py::TestECDH1CofactorDerive::test_cofactor_derive_shared_secret
+*  pkcs11_check/testcases/test_ecdh_extended.py::TestECDH1CofactorDerive::test_cofactor_different_peers_different_secrets
+*  pkcs11_check/testcases/test_ecdh_extended.py::TestECDH1CofactorDerive::test_cofactor_matches_standard_ecdh
+*  pkcs11_check/testcases/test_ecdh_known_answer.py::TestECDHKnownAnswer::test_ecdh_p256_crossverify
+*  pkcs11_check/testcases/test_ecdh_known_answer.py::TestECDHKnownAnswer::test_ecdh_symmetric_agreement
+*  pkcs11_check/testcases/test_kdf.py::TestECDHDerive::test_ecdh_different_peers_different_secrets
+*  pkcs11_check/testcases/test_kdf.py::TestECDHDerive::test_ecdh_shared_secret_agreement
+*  pkcs11_check/testcases/test_keymgmt.py::TestKeyDerive::test_ecdh_derive_produces_key
+*  pkcs11_check/testcases/test_mech_lifecycle.py::TestECDHDerivedKeyUse::test_ecdh_derive_and_use

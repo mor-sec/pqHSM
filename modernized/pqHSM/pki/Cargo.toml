@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+publish = false
 
 [features]
 # The C ABI of include/fhsm_revocation.h, linked into C only through pqhsm-module

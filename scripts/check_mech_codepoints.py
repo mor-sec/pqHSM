@@ -5,8 +5,10 @@
 # ===========================================================================
 """Check every PKCS#11 constant in this module against the OASIS header.
 
-Mechanisms from the generator's table, and every CK*_ constant #defined in
-src/ and include/: name must exist in the header, value must match.
+Mechanisms from the generator's table, and every CK*_ constant the Rust
+defines (`const CKx_...: T = value;`, since slice 5e; the C's #defines until
+then): name must exist in the header, value must match. Not covered: the return codes, which the
+Rust names without their CKR_ prefix (pqhsm_crypto::rv and the like).
 
 ## Why this exists alongside audit_constants.py
 
@@ -100,9 +102,12 @@ HEADER_ARRAY_RE = re.compile(
     r"0x([0-9a-fA-F]+)UL\s*\)", re.M
 )
 CKF_ARRAY_ATTRIBUTE = 0x40000000
+# A few the header writes in decimal (CKF_DONT_BLOCK 1, CKU_SO 0UL).
+HEADER_DEC_RE = re.compile(r"^\s*#define\s+(CK[A-Z]+_[A-Za-z0-9_]+)\s+([0-9]+)(?:UL)?\s*$", re.M)
 SOURCE_RE = re.compile(
-    r"^\s*#define\s+(CK[A-Z]+_[A-Za-z0-9_]+)\s+(0x[0-9a-fA-F]+)", re.M
-)
+    r"\bconst\s+(CK[A-Z]+_[A-Za-z0-9_]+)\s*:\s*[A-Za-z0-9_:]+\s*=\s*(0x[0-9a-fA-F_]+)\s*;", re.M
+)  # hex only, as the header regex: decimal ones (CKU_SO = 0) are not compared
+
 MECH_RE = re.compile(r'Mech\(\s*"(CKM_[A-Za-z0-9_]+)"\s*,\s*(0x[0-9a-fA-F]+)', re.M)
 
 
@@ -119,6 +124,8 @@ def main() -> int:
 
     text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
     header = {n: int(v, 16) for n, v in HEADER_RE.findall(text)}
+    for n, v in HEADER_DEC_RE.findall(text):
+        header.setdefault(n, int(v))
     for n, v in HEADER_ARRAY_RE.findall(text):
         header[n] = CKF_ARRAY_ATTRIBUTE | int(v, 16)
     if "CKM_VENDOR_DEFINED" not in header:
@@ -130,13 +137,13 @@ def main() -> int:
         by_value.setdefault((family(n), v), n)
 
     entries: list[tuple[str, int, str]] = []
-    for n, v in MECH_RE.findall((here.parent.parent / "scripts" / "gen_p11_thunks.py").read_text()):
+    for n, v in MECH_RE.findall((here / "gen_p11_thunks.py").read_text()):
         entries.append((n, int(v, 16), "gen_p11_thunks.py"))
-    for pattern in ("src/*.c", "src/**/*.c", "include/*.h"):
+    for pattern in ("modernized/pqHSM/*/src/**/*.rs",):
         for f in glob.glob(str(root / pattern), recursive=True):
             src = Path(f).read_text(encoding="utf-8", errors="replace")
             for n, v in SOURCE_RE.findall(src):
-                entries.append((n, int(v, 16), Path(f).name))
+                entries.append((n, int(v.replace("_", ""), 16), str(Path(f).relative_to(root))))
     if not entries:
         sys.exit("no constants found -- run from the repository")
 

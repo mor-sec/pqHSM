@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 mor-sec <192092408+mor-sec@users.noreply.github.com>
+#
+# ThreadSanitizer suppressions for scripts/sanitize.sh (slice 5e).
+# libcrypto is not instrumented: its lock-free reads (OpenSSL 3.5 RCU over the method store) are
+# invisible to TSan, which then reports its memcpy/memcmp against a locked writer as a race inside
+# EVP_MAC_fetch (first seen in audit/tests/props; its frames are unsymbolized, so a narrower
+# function match does not hold). Scope, honestly: every interceptor call made from libcrypto
+# (memcpy, memcmp, free...) is unrecorded, so a race whose one side is libcrypto copying a buffer
+# our code shares is not reported either; races between our own accesses still are (review M3).
+called_from_lib:libcrypto.so.3

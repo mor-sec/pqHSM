@@ -47,10 +47,10 @@ static char self[512];
 /* Run ourselves with FHSM_TOKENS_DIR set, capture stderr. */
 static char *run_child(const char *dir, char *buf, size_t cap) {
     char cmd[1200];
-    snprintf(cmd, sizeof cmd,
-             "FHSM_INTEGRITY_ALLOW_UNSIGNED=1 FHSM_TOKENS_DIR='%s' "
-             "OPENSSL_CONF=/dev/null '%s' --child 2>&1",
-             dir, self);
+    /* FIPS=1 (tests/abi/check.sh's FIPS mode): the signed module and the system's OpenSSL
+     * config, so the provider loads; otherwise the dev bypass, as the legacy suite runs it */
+    const char *dev = getenv("FIPS") ? "" : "FHSM_INTEGRITY_ALLOW_UNSIGNED=1 OPENSSL_CONF=/dev/null ";
+    snprintf(cmd, sizeof cmd, "%sFHSM_TOKENS_DIR='%s' '%s' --child 2>&1", dev, dir, self);
     FILE *p = popen(cmd, "r");
     buf[0] = '\0';
     if (!p) return buf;
