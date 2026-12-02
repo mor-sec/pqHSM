@@ -5,6 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Classical and pure ML-DSA keys in the PKI tools — plan
 
+<!-- pqhsm-doc: record -->
+> **A record.** FreeHSM's plan for the C tools, kept as it was.
+
 ## What is being asked
 
 `fhsm-csr`, `fhsm-ca`, `fhsm-sign` and `fhsm-gui` sign with one algorithm:

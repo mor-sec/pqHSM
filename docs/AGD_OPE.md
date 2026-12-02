@@ -1,5 +1,8 @@
 # FreeHSM C --- Operational User Guidance (CC EAL4+ AGD_OPE.1)
 
+<!-- pqhsm-doc: describes-c -->
+> **This document describes the C module.** It was written for FreeHSM's C, which pqHSM has replaced with a Rust rewrite (the C is kept in legacy/ as the test oracle). Its procedures, file names and worked examples are the C's; it is to be rewritten for the Rust in a later phase. The current build and installation are in README.md.
+
 > **Not certified.** FreeHSM is built to the
 > requirements of FIPS 140-3 Level 1 and Common Criteria EAL4+, and documented
 > with their methodologies. A

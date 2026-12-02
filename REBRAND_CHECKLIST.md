@@ -1,5 +1,8 @@
 # Rebrand Weekend — Execution Checklist (cible 2026-07-12 ; en cours 2026-07-16)
 
+<!-- pqhsm-doc: record -->
+> **A record.** Upstream's rebrand checklist of July 2026, kept as it was; it describes FreeHSM's C and its forges.
+
 Prepared 2026-07-08. Everything markable ✅ PRÉPARÉ is already written and
 committed (or staged) — the weekend is mostly clicking, not writing.
 

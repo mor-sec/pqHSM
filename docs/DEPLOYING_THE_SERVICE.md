@@ -2,7 +2,7 @@
 SPDX-License-Identifier: Apache-2.0
 SPDX-FileCopyrightText: 2026 Simorgh Labs
 -->
-# Deploying fhsm-service (#111)
+# Deploying pqhsm-service (#111)
 
 **Status: the service is built; this is how to run it.** The design and the
 measurements behind it are in `docs/REST_API_DESIGN.md`, the PIN in
@@ -98,7 +98,7 @@ the proxy sends is not the one our own tools print.
 
 | Source | Example |
 |---|---|
-| `fhsm-csr --subject`, `fhsm-ca`, OpenSSL's older output | `/C=FR/O=Example/CN=web01` |
+| `pqhsm-csr --subject`, `pqhsm-ca`, OpenSSL's older output | `/C=FR/O=Example/CN=web01` |
 | nginx `$ssl_client_s_dn`, 1.11.6 and later | `CN=web01,O=Example,C=FR` |
 | nginx `$ssl_client_s_dn_legacy` | `/C=FR/O=Example/CN=web01` |
 | Apache `%{SSL_CLIENT_S_DN}s` | `CN=web01,O=Example,C=FR` |
@@ -135,35 +135,78 @@ right.
   Ubuntu 22.04 and RHEL 9 are all past this line; Ubuntu 20.04 and Debian 11
   are not.
 * **A reverse proxy that terminates mTLS.** See above.
+* **The OpenSSL FIPS provider.** The installed module is signed, and a signed
+  module loads the provider at `C_Initialize` and refuses to start without it.
+  On Debian 13, as root (what `scripts/ci_install_openssl_fips.sh` does for
+  CI, with checks):
+
+  ```bash
+  apt-get install openssl openssl-provider-fips
+  MODULES=$(openssl version -m | sed 's/^MODULESDIR: //; s/"//g')
+  OPENSSL_CONF=/dev/null openssl fipsinstall -out /usr/lib/ssl/fipsmodule.cnf -module "$MODULES/fips.so"
+  CNF=$(readlink -f /usr/lib/ssl/openssl.cnf)
+  # enable the fips section, activate the default provider beside it, include the module's config
+  sed -i -e 's|^# *fips = fips_sect|fips = fips_sect|' -e '/^\[default_sect\]/a activate = 1' "$CNF"
+  printf '\n.include /usr/lib/ssl/fipsmodule.cnf\n' >> "$CNF"
+  openssl list -providers     # the fips provider: status active
+  ```
+
+  `fipsinstall` needs `OPENSSL_CONF=/dev/null`: with the system configuration
+  loaded it fails. Without the provider active, `C_Initialize` fails with
+  0x80000009.
 * **`tpm2-tools`, if the token is sealed to a TPM.** The unit keeps `/dev` open
   for `/dev/tpmrm0` only, and says so where the directive is.
 
-Check the unit before trusting it:
+Once `make install` has written it (below), check the unit before trusting it:
 
 ```bash
-systemd-analyze verify /etc/systemd/system/fhsm-service.service
+systemd-analyze verify /etc/systemd/system/pqhsm-service.service
 ```
 
 ### The steps
 
 ```bash
-# A user that owns the token and nothing else.
-useradd --system --home-dir /var/lib/freehsm --shell /usr/sbin/nologin freehsm
+# As yourself, not root (needs Rust 1.99, build-essential for the linker,
+# binutils, python3, pkg-config and the OpenSSL 3.5 headers, libssl-dev):
+# build and sign into out/. Only this profile builds a
+# service that starts: a nist-approved-only one refuses to (DIV-081), so
+# `make install` does not install it.
+make PROFILE=all-mechanisms
+
+# As root: installs what out/ holds, builds nothing. Among it the module
+# (/opt/freehsm/lib/libpqhsm.so), the tools (/opt/freehsm/bin/pqhsm-*),
+# /opt/freehsm/libexec/pqhsm-service and /etc/systemd/system/pqhsm-service.service,
+# and it creates the user freehsm, which owns the token and nothing else,
+# with /var/lib/freehsm/{tokens,audit,kek} mode 0700.
+sudo make install
+
+# The policy directory: readable by the service's group only, as before.
+# make install sets it back to root:root 0755 each time: repeat this after
+# every install. (Users of the module outside the group then cannot read
+# freehsm.conf, and get the default secure_heap_kb.)
+sudo chgrp freehsm /etc/freehsm && sudo chmod 0750 /etc/freehsm
 
 # The proxy needs to reach the socket. This is traversal, not authorisation:
 # --proxy-uid is what actually checks the peer.
 usermod -aG freehsm www-data
-
-install -D -m 0755 service/fhsm-service /usr/libexec/fhsm-service
-install -D -m 0644 systemd/fhsm-service.service /etc/systemd/system/fhsm-service.service
-install -d -m 0700 -o freehsm -g freehsm /var/lib/freehsm/tokens
-install -d -m 0750 -o root -g freehsm /etc/freehsm
 ```
 
-Set `--proxy-uid` in the unit to the proxy's uid (`id -u www-data`). It is
-written as a number rather than a name because the daemon compares the number
-`SO_PEERCRED` returns, and resolving a name at start would be one more thing
-that can differ between the check and the reality.
+The installed unit is `systemd/fhsm-service.service` with `ExecStart` pointed
+at `/opt/freehsm/libexec/pqhsm-service` and its `Environment=FHSM_*` lines
+renamed `PQHSM_*`. Set `--proxy-uid` in it to the proxy's uid
+(`id -u www-data`). It is written as a number rather than a name because the
+daemon compares the number `SO_PEERCRED` returns, and resolving a name at start
+would be one more thing that can differ between the check and the reality.
+`make install` writes the unit afresh each time, so make the change in a
+drop-in (`systemctl edit pqhsm-service`: an empty `ExecStart=`, then the whole
+command line) rather than in the file.
+
+The module is installed once, system-wide: following these steps makes
+`/opt/freehsm/lib/libpqhsm.so` an all-mechanisms module for every program on
+the host that loads it (p11-kit, pkcs11-provider, the tools), not only for the
+service. A host that must offer only NIST-approved mechanisms runs the service
+somewhere else. Installing a nist-approved-only build afterwards does not
+remove the service: `sudo make uninstall` first.
 
 ### The PIN
 
@@ -171,8 +214,9 @@ that can differ between the check and the reality.
 credential, and explains why not an argument, not an environment variable, and
 not our own TPM sealing.
 
-**The PIN has to reach two places**: the token, through `fhsm-token init`,
-which reads it from `FHSM_PIN`; and the credential, which is what the daemon
+**The PIN has to reach two places**: the token, through `pqhsm-token init`,
+which reads it from `PQHSM_PIN` (every `PQHSM_` variable here falls back to its
+old `FHSM_` name when unset); and the credential, which is what the daemon
 will read at every start. There is therefore one moment when it exists in a
 shell, and the procedure is written to make that moment as short as possible
 and to leave nothing behind.
@@ -187,9 +231,10 @@ PIN=$(openssl rand -base64 32)          # 32 DRBG bytes, 44 characters
 SO_PIN=$(openssl rand -base64 32)
 
 # 1. the token
-FHSM_SO_PIN="$SO_PIN" FHSM_PIN="$PIN" \
-  sudo -u freehsm -E env FHSM_TOKENS_DIR=/var/lib/freehsm/tokens \
-    /usr/bin/fhsm-token init --label freehsm
+PQHSM_SO_PIN="$SO_PIN" PQHSM_PIN="$PIN" \
+  sudo -u freehsm -E env PQHSM_TOKENS_DIR=/var/lib/freehsm/tokens \
+    /opt/freehsm/bin/pqhsm-token init --label freehsm \
+      --module /opt/freehsm/lib/libpqhsm.so
 
 # 2. the credential the daemon will read
 printf '%s' "$PIN" | systemd-creds encrypt --name=fhsm-pin - \
@@ -232,6 +277,14 @@ Tab-separated, `#` for comments. Re-read on `SIGHUP` and applied at the next
 request. **A reload that fails to parse keeps the policy already in force** —
 the alternative, an empty policy, fails open on the reload path.
 
+Then start it:
+
+```bash
+systemctl daemon-reload
+systemctl enable pqhsm-service
+systemctl start pqhsm-service
+```
+
 ---
 
 ## Checking that it works, and that it fails
@@ -246,17 +299,22 @@ curl --cert client.pem --key client.key https://ca.example/sign \
 ```
 
 **2. The client cannot name itself.** This is the check that the whole section
-above exists for. Send the header yourself:
+above exists for. With web01's certificate, claim to be web02 and ask for
+web02's key:
 
 ```bash
 curl --cert client.pem --key client.key https://ca.example/sign \
-     -H 'X-FHSM-Client-Subject: CN=somebody-else' \
-     -H 'X-FHSM-Key: tls-web01' --data-binary @message.bin -i
+     -H 'X-FHSM-Client-Subject: CN=web02,O=Example,C=FR' \
+     -H 'X-FHSM-Key: tls-web02' --data-binary @message.bin -i
 ```
 
-Expect **400**. That is the daemon seeing two headers and refusing to choose.
-If it returns **200**, your proxy is not setting the header and the client just
-chose its own identity — stop and fix the proxy before going further.
+Expect **403**: the proxy replaced the header with the certificate's subject,
+web01, which does not own `tls-web02`. **200** means your proxy is not setting
+the header and the client just chose its own identity — stop and fix the proxy
+before going further. **400** means the proxy *adds* the header instead of
+replacing it: the daemon refused the two headers, but fix the proxy anyway.
+(A made-up subject such as `CN=somebody-else` cannot tell these apart: with a
+correct proxy it is replaced and the request is served, 200.)
 
 **3. An unauthorised key is refused, and says nothing.**
 
@@ -284,8 +342,8 @@ the body: that is the way round this route was built.
 **5. The audit log names the actor.**
 
 ```bash
-freehsm-audit verify /var/lib/freehsm/tokens/audit.log.NNNNNN
-grep '"event":"sign"' /var/lib/freehsm/tokens/audit.log.NNNNNN | tail -1
+sudo -u freehsm /opt/freehsm/bin/pqhsm-audit verify /var/lib/freehsm/tokens <audit_key_hex_64>   # every log; the key: docs/AGD_OPE.md §4.4
+sudo -u freehsm grep '"event":"sign"' /var/lib/freehsm/tokens/audit.log.NNNNNN | tail -1
 ```
 
 The `actor` field is the certificate subject. If it is empty on a request that
@@ -320,8 +378,8 @@ job, and the way to do it is to revoke the certificate.
 
 * **No TLS, no client-certificate verification, no revocation checking.** All
   of that is the proxy's. If the proxy does not check the CRL or ask an OCSP
-  responder, a revoked certificate keeps working; `fhsm-ca crl` and
-  `fhsm-ca ocsp-respond` exist to be pointed at.
+  responder, a revoked certificate keeps working; `pqhsm-ca crl` and
+  `pqhsm-ca ocsp-respond` exist to be pointed at.
 * **`/certificates` and `/ocsp` are on the public listener, not this one.**
   The authenticated socket answers 404 for both, with a `Link:` header naming
   where they live, because a relying party has no identity to present. On the

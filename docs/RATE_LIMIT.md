@@ -4,7 +4,7 @@ SPDX-FileCopyrightText: 2026 Simorgh Labs
 -->
 # Rate limiting by identity (#111)
 
-**Status: decided, not built.** The second of the three items left open by
+**Status: decided and built.** The second of the three items left open by
 `docs/REST_API_DESIGN.md`.
 
 ---
@@ -30,7 +30,7 @@ does not exist.
 **And "the way the token's does" was a defect.** The token persisted its
 throttle *deadline* in the `CLOCK_MONOTONIC` domain, so a reboot turned a
 500 ms cooldown into a 29.8-day refusal of the correct PIN. Measured, fixed,
-`tests/test_throttle_reboot.c`. What survives a restart correctly is the
+`legacy/tests/test_throttle_reboot.c`. What survives a restart correctly is the
 **count**; the delay is derived from it. That is the rule this design inherits,
 and it is the only thing it should inherit.
 
@@ -42,8 +42,8 @@ A refusal is nearly free for the client: one HTTP request, and in the service a
 string comparison decided before any PKCS#11 call. So the question is what it
 costs *us*. The answer is the audit log, and it is not small.
 
-Measured by `tests/bench_audit_rate.c` on the same 2-core host as
-`probes/rest/`, OpenSSL 3.5.6, seven runs of 300 events:
+Measured by `legacy/tests/bench_audit_rate.c` on the same 2-core host as
+`legacy/probes/rest/`, OpenSSL 3.5.6, seven runs of 300 events:
 
 | | |
 |---|---|
@@ -59,7 +59,7 @@ a *lower* ceiling than the crypto, 268 against 310. Six further runs put the
 cost at 2.5–2.9 ms and made the first an outlier — a cold page cache straight
 after a build. The conclusion it supported was wrong and has been removed. One
 run is not a measurement, and the same mistake produced the worthless 350 sig/s
-shared-session figure in `probes/rest/README.md`.
+shared-session figure in `legacy/probes/rest/README.md`.
 
 Three things follow, and they invert the obvious design.
 
@@ -70,7 +70,7 @@ than one that can, for the price of an HTTP request.
 
 **The audit line is most of the request, and this was measured badly twice
 before it was measured properly.** The claim first written here — that the
-numbers in `probes/rest/README.md` were taken with the log absent — is wrong.
+numbers in `legacy/probes/rest/README.md` were taken with the log absent — is wrong.
 The log is opened by `C_Initialize` and `C_Sign` writes a line; 25 signatures
 produce 25 `sign` events, counted. Every probe figure already included a
 durable write and none of them said so.
@@ -236,7 +236,8 @@ nothing else.
 
 ## What is built, and what it cost to get right
 
-**Job 1 and rule 2 are implemented** in `service/fhsm_service.c`, asserted in
+**Job 1 and rule 2 are implemented** in `modernized/pqHSM/service/src/state.rs` (in C,
+`legacy/service/fhsm_service.c`), asserted in
 `tests/service_guards.sh`. The shape:
 
 * An identity may use every worker **while it is the only one present**. A
@@ -371,6 +372,6 @@ the number the queue has to take to zero.
 
 * `docs/REST_API_DESIGN.md` — the service, and the claim corrected above.
 * `docs/DAEMON_PIN.md` — the first of the three open items.
-* `tests/test_throttle_reboot.c` — where "persist the count, derive the delay"
+* `legacy/tests/test_throttle_reboot.c` — where "persist the count, derive the delay"
   comes from.
-* `probes/rest/README.md` — the concurrency and latency numbers.
+* `legacy/probes/rest/README.md` — the concurrency and latency numbers.

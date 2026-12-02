@@ -6,10 +6,10 @@ pqHSM est une modernisation en Rust de [FreeHSM](https://github.com/afchine1337/
 C'est une œuvre dérivée indépendante sous Apache-2.0 (voir [`LICENSE`](LICENSE) et [`NOTICE`](NOTICE)), sans lien avec FreeHSM ni Simorgh Labs et non approuvée par eux.
 
 **État.** Le module PKCS#11, les outils en ligne de commande et le service HTTP tournent en Rust, dans [`modernized/pqHSM/`](modernized/pqHSM).
-L'arbre C historique reste en place comme oracle de comportement, et le `Makefile` C lie encore la bibliothèque publiée, jusqu'à ce que la tranche 5 de la phase 6 déplace le C sous `legacy/`.
+Le C est figé dans [`legacy/`](legacy) comme oracle de test ; il n'est plus construit, livré ni installé.
 Chaque écart voulu par rapport au C est consigné dans [`analysis/pqHSM/DIVERGENCES.md`](analysis/pqHSM/DIVERGENCES.md).
 
-Le README FreeHSM d'origine suit, inchangé ; il décrit l'implémentation C.
+Le README FreeHSM d'origine suit, mis à jour là où il décrit la construction aujourd'hui livrée.
 
 ---
 
@@ -23,9 +23,9 @@ Le README FreeHSM d'origine suit, inchangé ; il décrit l'implémentation C.
 
 > **Note sur le badge OpenSSF/CII** : le projet est enregistré sur `bestpractices.dev` (ID 13190). `bestpractices.dev` (OpenSSF Best Practices) est le successeur officiel du programme CII Best Practices : un seul badge couvre les deux.
 
-Réimplémentation native en **C11** du Soft HSM PKCS#11 v3.2 FreeHSM, conçue pour passer une évaluation FIPS 140-3 Niveau 1 et une certification Common Criteria EAL4+ augmentée (ALC_FLR.2 + AVA_VAN.5).
+Réimplémentation native en **Rust** du Soft HSM PKCS#11 v3.2 FreeHSM, conçue pour passer une évaluation FIPS 140-3 Niveau 1 et une certification Common Criteria EAL4+ augmentée (ALC_FLR.2 + AVA_VAN.5).
 
-## Pourquoi C ?
+## Pourquoi du code natif ?
 
 Le POC Python est fonctionnellement complet (165 tests passants, couverture façade + moteur + store + binding CFFI + sealing TPM/KMS + PQ FIPS 203/204/205), mais Python n'est pas évaluable :
 
@@ -33,60 +33,41 @@ Le POC Python est fonctionnellement complet (165 tests passants, couverture faç
 - L'allocateur Python est garbage-collecté --- aucune garantie de zéroisation.
 - Les primitives crypto délèguent à `cryptography` (CFFI → libssl), ce qui rajoute un *boundary* impossible à tracer.
 
-Le portage en C élimine ces obstacles : un seul `.so` (`libfreehsm.so`) qui charge directement le **provider FIPS d'OpenSSL 3.x** (déjà validé séparément), avec un *secure heap* `mlock()`-é pour tous les SSP, et une frontière exclusivement composée des symboles `C_*` PKCS#11.
+Le portage en C a éliminé ces obstacles, et la réécriture en Rust garde sa conception : un seul `.so` (`libpqhsm.so`) qui charge directement le **provider FIPS d'OpenSSL 3.x** (déjà validé séparément), avec un *secure heap* `mlock()`-é pour tous les SSP, et une frontière exclusivement composée des symboles `C_*` PKCS#11.
 
 ## Structure
 
 ```
-freehsm/
-├── Makefile                       # Build hardening + reproducibilité + lint + generate
-├── Dockerfile.build               # Image pinnée pour build reproductible (Debian 12 + OpenSSL FIPS)
-├── include/
-│   ├── fhsm_common.h              # Types, codes de retour, state machine, rôles
-│   ├── fhsm_crypto.h              # Primitives FIPS-approved (AES-GCM, HMAC, PBKDF2, DRBG)
-│   ├── fhsm_token.h               # Token store, throttle, lockout
-│   ├── fhsm_audit.h               # Audit log HMAC chaîné
-│   ├── fhsm_integrity.h           # Self-test d'intégrité au boot (FIPS 140-3 §7.10.2)
-│   └── fhsm_pkcs11_mechanisms.h   # [GÉNÉRÉ] CKM_* + signature handler + table
-├── src/
-│   ├── fhsm_state.c               # State machine (FIPS 140-3 §7.4.2)
-│   ├── fhsm_memory.c              # Secure heap (OpenSSL OPENSSL_secure_malloc)
-│   ├── fhsm_crypto.c              # EVP wrappers + KAT runner
-│   ├── fhsm_audit.c               # Log append-only HMAC chaîné
-│   ├── fhsm_token.c               # Persistance slot + throttle PIN
-│   ├── fhsm_session.c             # Table de sessions
-│   ├── fhsm_apilock.c             # Verrou d'entrée des C_* + libération différée des clés
-│   ├── fhsm_pkcs11.c              # Entry points C_* (TSFI)
-│   ├── fhsm_integrity.c           # Boot self-test : section .fhsm_digest + SHA-256
-│   ├── gen/
-│   │   └── fhsm_dispatch.c        # [GÉNÉRÉ] Table de dispatch 78 CKM_* + stubs faibles
-│   └── dispatch/                  # Handlers concrets par famille (66 approuvés)
-│       ├── fhsm_dispatch_digest.c     # SHA-2/3, SHAKE128/256
-│       ├── fhsm_dispatch_hmac.c       # HMAC-SHA-2/3
-│       ├── fhsm_dispatch_aes.c        # AES-GCM/CBC/CTR/CCM/KW/KWP/CMAC
-│       ├── fhsm_dispatch_kdf.c        # PBKDF2, HKDF, NIST PRF KDF
-│       ├── fhsm_dispatch_pkey.c       # RSA-PSS/OAEP, ECDSA, EdDSA, ECDH
-│       ├── fhsm_dispatch_pq.c         # ML-KEM/DSA, SLH-DSA (provider-aware)
-│       ├── fhsm_dispatch_kmac.c       # KMAC128/256 (SP 800-185)
-│       ├── fhsm_dispatch_concat.c     # CONCATENATE_*, XOR_BASE_AND_DATA
-│       └── fhsm_dispatch_hybrid.c     # KEM + signature hybrides PQ+classical
+pqHSM/
+├── Makefile                       # Build Cargo, signature, tests, installation (make, make test, make install)
+├── Dockerfile.build               # Image épinglée pour build reproductible (Debian 13, Rust 1.99.1, OpenSSL 3.5)
+├── Dockerfile.test                # Image de test (Debian 13 + outils PKCS#11)
+├── modernized/pqHSM/              # Le workspace Cargo (édition 2024, Rust 1.99)
+│   ├── core/                      # State machine du module, sessions, templates, table des mécanismes [GÉNÉRÉE]
+│   ├── crypto/                    # Secure heap, DRBG, fichier de configuration, primitives FIPS-approved
+│   ├── selftest/                  # Self-test d'intégrité au boot (.fhsm_digest), KAT, tests pair-wise
+│   ├── audit/                     # Audit log HMAC chaîné
+│   ├── audit-verify/              # pqhsm-audit, le vérificateur d'audit hors ligne
+│   ├── token/                     # Token store, throttle PIN et lockout, scellement TPM
+│   ├── p11/                       # Entry points C_* (TSFI) et handlers de mécanismes
+│   ├── module/                    # Le cdylib, compilé en libpqhsm.so
+│   ├── pki/                       # X.509, signatures composites, base de révocation, OCSP
+│   ├── pkiops/                    # La bibliothèque sous les outils : clés, CA, signature, CMS
+│   ├── cli/                       # pqhsm-csr, pqhsm-token, pqhsm-crypt, pqhsm-sign, pqhsm-ca
+│   ├── service/                   # pqhsm-service, le service HTTP
+│   └── gui/                       # fhsm-gui, la fenêtre GTK 4 (C) sur pqhsm-pkiops
+├── legacy/                        # Le C remplacé (FreeHSM 2.6.0), figé comme oracle de test
 ├── scripts/
-│   ├── gen_p11_thunks.py          # Source de vérité du dispatch (mechanism db)
-│   ├── sign_module.sh             # Patche le digest SHA-256 dans .fhsm_digest
-│   ├── build_reproducible.sh      # Build dans Docker pinné (out/digest.txt)
-│   └── verify_reproducibility.sh  # Build 2x, assert SHA-256 identiques
+│   ├── gen_p11_thunks.py          # Source de vérité de la table des mécanismes
+│   └── sign_module.sh             # Patche le digest SHA-384 dans .fhsm_digest
 ├── kat/
-│   ├── fhsm_kat_rsp.{h,c}         # Parseur CAVP .rsp + 6 runners par algorithme
-│   ├── fhsm_kat_vectors.c         # Vecteurs in-binary (boot self-test)
-│   └── cavp/                      # 83 vecteurs CAVP (.rsp) cross-validés Python
-├── tests/
-│   ├── test_smoke.c               # Smoke E2E (init + KAT + encrypt/decrypt + tamper)
-│   └── test_dispatch.c            # Vérifie weak/strong, table triée, counts
+│   └── cavp/                      # Vecteurs CAVP (.rsp)
+├── tests/                         # tests/abi (l'ABI C), suites shell des outils et du service
 └── docs/
     ├── ARCHITECTURE.md            # Décomposition modulaire + flux de données
     ├── FIPS_140_3.md              # Security Policy non-propriétaire (FIPS 140-3)
     ├── EAL4_PLUS.md               # Target of Evaluation (CC EAL4+)
-    ├── MECHANISMS.md              # [GÉNÉRÉ] Référence dispatch (78 CKM_*)
+    ├── MECHANISMS.md              # [GÉNÉRÉ] Référence des mécanismes (105 CKM_*)
     ├── REPRODUCIBLE_BUILD.md      # Procédure de build bit-identical
     ├── ATE_FUN.md                 # Functional Test (ATE_FUN.1 + COV.2 + DPT.1)
     ├── AVA_VAN.md                 # Vulnerability Analysis (AVA_VAN.5)
@@ -98,49 +79,31 @@ freehsm/
 ## Build
 
 ```bash
-# Pré-requis : Rust 1.99.1 (ou l'image épinglée, Dockerfile.build) et OpenSSL 3.5 avec
-# le provider FIPS, sous /usr/local/ssl (OPENSSL_PREFIX=...)
+# Pré-requis (Debian 13) : Rust 1.99.1, build-essential, binutils, python3, pkg-config,
+# libssl-dev ; ou l'image épinglée, Dockerfile.build. Faire tourner un module signé exige aussi
+# le provider FIPS d'OpenSSL : docs/DEPLOYING_THE_SERVICE.md, « What the host must have ».
 make                           # compile et signe : out/libpqhsm.so, out/pqhsm-* (Cargo, puis scripts/sign_module.sh)
 make PROFILE=all-mechanisms    # avec les mécanismes que le NIST n'approuve pas (usage d'audit)
 make AUDIT=optional            # un module dont la piste d'audit peut être désactivée
 make test                      # les suites Rust, les tests C de l'ABI (tests/abi), ceux de la GUI
 sudo make install              # le contenu de out/, sous /opt/freehsm ; sudo make uninstall le retire
-make -C legacy                 # le C remplacé, gardé comme oracle jusqu'à une version après la première
+make -C legacy                 # développeurs seulement : le C remplacé, construit comme oracle de test ; jamais installé
 ```
 
-Flags de durcissement appliqués (cf. `Makefile`) :
+Le `Makefile` ne compile plus de C : Cargo construit le module en profil release (`panic = "abort"`, pour qu'une panique ne remonte jamais dans l'appelant C), et le job CI `build` compare le durcissement du `.so` (full RELRO, BIND_NOW, pile non exécutable, pas de TEXTREL) à sa référence (`modernized/pqHSM/scripts/abi_report.sh`).
 
-```
--Wall -Wextra -Wpedantic -Werror -Wstrict-prototypes -Wshadow
--Wpointer-arith -Wcast-align -Wwrite-strings -Wmissing-prototypes
--Wmissing-declarations -Wnull-dereference -Wformat=2 -Wformat-security
--fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIC
--fstack-clash-protection -fcf-protection=full -fvisibility=hidden
--fno-strict-aliasing -fno-omit-frame-pointer
--Wl,-z,relro,-z,now,-z,noexecstack,-z,defs -Wl,--no-undefined
-```
+## Profil de construction et durcissement
 
-`-fcf-protection=full` (Intel CET) n'existe que sur x86 : le `Makefile` ne
-l'ajoute que si le compilateur l'accepte, ce qui permet la compilation sur
-arm64, ppc64el, riscv64 et s390x (PR #18).
-
-## Modes runtime (v1.1.0)
-
-Depuis la sous-version `.1`, le module distingue **deux modes** sélectionnés au runtime via la variable d'environnement `FHSM_MODE` (ou la directive `mode =` dans `/etc/freehsm/freehsm.conf`) :
-
-| Mode | Activation | Comportement |
-|---|---|---|
-| **legacy** (défaut) | rien à faire, ou `FHSM_MODE=legacy` | Tous les mécanismes exposés. MD5 et SHA-1 (digest seul) routés vers `fhsm_legacy_dispatch`. DES, 3DES, RC4 retournent `CKR_MECHANISM_INVALID` (pas encore implémentés). |
-| **fips strict** | `FHSM_MODE=fips` | Refuse tous les mécanismes non-FIPS-approuvés avec `CKR_MECHANISM_INVALID`. Conforme à SP 800-131A Rev. 3. |
+Un seul commutateur décide des mécanismes : le profil de construction. `make` (par défaut `PROFILE=nist-approved-only`) n'annonce que les mécanismes approuvés par le NIST ; `make PROFILE=all-mechanisms` annonce aussi les 13 autres. Le mode d'exécution du C (`FHSM_MODE`, la clé `mode =`) n'a jamais rien commandé et n'est pas porté (Q16).
 
 Deux options supplémentaires de durcissement, opt-in :
 
 | Variable | Effet |
 |---|---|
 | `FHSM_TPM_SEALING=1` | À l'init du token, la DEK est aussi scellée au TPM 2.0 (PCRs 0-7). Au login, déwrap PBKDF2 + unseal TPM doivent matcher. Mismatch silencieusement renvoyé comme PIN incorrect (pas d'oracle sur la présence du TPM). |
-| `FHSM_INTEGRITY_ALLOW_UNSIGNED=1` | **DEV-ONLY**. Bypass de la vérification d'intégrité (`.fhsm_digest` ou échec de chargement du provider FIPS). AGD_PRE §7.5 interdit cette variable en production. |
+| `FHSM_INTEGRITY_ALLOW_UNSIGNED=1` | **DEV-ONLY**, sans effet hors d'une construction dev-bypass (DIV-034). Bypass de la vérification d'intégrité (`.fhsm_digest` ou échec de chargement du provider FIPS). AGD_PRE §7.5 interdit cette variable en production. |
 
-Le DRBG passe désormais par un pipeline durci (`src/fhsm_drbg.c`) :
+Le DRBG passe désormais par un pipeline durci (`modernized/pqHSM/crypto/src/drbg.rs`) :
 
 ```
 [getrandom] [RDRAND] [/dev/urandom] [TSC jitter]
@@ -158,91 +121,47 @@ Reseed automatique tous les 1 MiB de sortie ou 1 h de wall-clock. Voir [`docs/RN
 
 Un **pair-wise consistency check** (FIPS 140-3 §7.10.2.b) tourne après chaque `C_GenerateKeyPair` (RSA, EC, ML-KEM, ML-DSA, SLH-DSA). Échec → ERROR latché + refus de persister la keypair.
 
-## Mechanism dispatch (78 `CKM_*`)
+## Mécanismes (105 `CKM_*`)
 
-Le module supporte **66 mécanismes approuvés FIPS** et **12 legacy** (rejetés par défaut en profil `nist-approved-only`, audités en profil `all-mechanisms`). La table de dispatch n'est pas écrite à la main : elle est générée à partir d'une **source unique de vérité** (`scripts/gen_p11_thunks.py`), ce qui garantit qu'un évaluateur peut diffuser ce seul fichier contre la §4 de la Security Policy pour vérifier l'exhaustivité.
-
-| Famille          | Approuvés | Mécanismes                                                                  |
-|------------------|-----------|------------------------------------------------------------------------------|
-| AES              | 9         | `KEY_GEN`, `CBC`, `CBC_PAD`, `GCM`, `CCM`, `CTR`, `KEY_WRAP`, `KWP`, `CMAC`  |
-| SHA-2            | 6         | `SHA224/256/384/512`, `SHA512_224/256`                                       |
-| SHA-3 / SHAKE    | 5         | `SHA3_256/384/512`, `SHAKE128/256`                                           |
-| HMAC             | 6         | SHA-2-{256,384,512} + SHA-3-{256,384,512}                                    |
-| **KMAC** (SP 800-185) | **2** | **`KMAC128`, `KMAC256`** (streaming via `EVP_MAC_init/update/final`)       |
-| RSA              | 6         | `KEY_PAIR_GEN`, `PSS` (+ `SHA256/384/512`), `OAEP`                           |
-| EC (NIST)        | 7         | `KEY_PAIR_GEN`, `ECDSA` (+ 3 SHA), `ECDH1`, `ECDH1_COFACTOR`                 |
-| EdDSA / X25519/X448 | 5      | `EC_EDWARDS_KEY_PAIR_GEN`, `EDDSA`, `EC_MONTGOMERY_KEY_PAIR_GEN`, `X25519_DERIVE`, `X448_DERIVE` |
-| ML-KEM (FIPS 203) | 2        | `ML_KEM_KEY_PAIR_GEN`, `ML_KEM`                                              |
-| ML-DSA (FIPS 204) | 4        | `KEY_PAIR_GEN`, `ML_DSA`, `HASH_ML_DSA_SHA256/512`                           |
-| SLH-DSA (FIPS 205)| 2        | `SLH_DSA_KEY_PAIR_GEN`, `SLH_DSA`                                            |
-| **Hybrides PQ** (SP 800-227 + drafts IETF) | **2** | **`HYBRID_X25519_ML_KEM_768`** (KEM), **`HYBRID_ED25519_ML_DSA_65`** (signature) |
-| HKDF             | 3         | `DERIVE`, `DATA`, `KEY_GEN`                                                  |
-| PBKDF2 / KDF     | 2         | `PKCS5_PBKD2` (200 000 iter min), `NIST_PRF_KDF`                             |
-| **Concat KDF** (PKCS#11 v3.2 §6.20) | **4** | **`CONCATENATE_BASE_AND_KEY/DATA`, `CONCATENATE_DATA_AND_BASE`, `XOR_BASE_AND_DATA`** |
-| Generic          | 1         | `GENERIC_SECRET_KEY_GEN`                                                     |
-| **Non-approuvés (legacy)** | **12** | `AES_ECB`, `RSA_PKCS`, `RSA_X_509`, `SHA1_RSA_PKCS`, `MD5`, `SHA_1`, `DES_KEY_GEN`, `DES3_KEY_GEN`, `DES3_CBC`, `RC4`, `DH_PKCS_KEY_PAIR_GEN`, `DSA_KEY_PAIR_GEN` |
-
-Les fichiers générés sont **`include/fhsm_pkcs11_mechanisms.h`** (constantes + signature handler + table extern), **`src/gen/fhsm_dispatch.c`** (table triée par `ckm_value` + lookup binaire O(log N) + stubs faibles `__attribute__((weak))` pour permettre le link avant que chaque handler ait sa vraie implémentation), et **`docs/MECHANISMS.md`** (référence humaine groupée par famille). En profil `nist-approved-only`, les 12 entrées non-approuvées ont leur handler remplacé à la génération par `dispatch_reject_fips` qui retourne `FHSM_RV_FIPS_NOT_APPROVED` — aucun branchement à l'exécution, ce qui simplifie l'analyse AVA_VAN.5.
-
-### Mécanismes hybrides PQ + classique
-
-L'API expose deux constructions de défense en profondeur, conçues pour résister à un attaquant disposant *à la fois* d'un cryptanalyseur classique et d'un ordinateur quantique :
-
-- **`CKM_HYBRID_X25519_ML_KEM_768`** (KEM) — combiner SP 800-227 § 5 :
-  `ss = SHA3-256(ss_x25519 ‖ ss_ml_kem_768 ‖ ct_x25519 ‖ ct_ml_kem_768 ‖ "HYBRID-X25519-ML-KEM-768")`. Sortie : ciphertext composite + 32 octets de secret partagé.
-- **`CKM_HYBRID_ED25519_ML_DSA_65`** (signature) — composite concaténée per *draft-ietf-lamps-pq-composite-sigs* §5 : `sig = sig_ed25519 ‖ sig_ml_dsa_65`. Le `Verify` réussit ssi **les deux** composantes valident — sécurité = max des deux primitives.
-
-Sur OpenSSL ≥ 3.5 (provider FIPS avec FIPS 203/204), le code exécute les vraies primitives PQ. Sur OpenSSL 3.0/3.2 (sans support PQ direct), la partie PQ retourne `FHSM_RV_FUNCTION_FAILED` avec un événement d'audit explicite — pas de fallback silencieux.
+105 mécanismes, générés depuis une source unique de vérité (`scripts/gen_p11_thunks.py` → `modernized/pqHSM/core/src/mechs/table.rs`) : 92 approuvés par le NIST, et 13 qu'il n'a pas approuvés : 9 d'entre eux ne fonctionnent que dans une construction `make PROFILE=all-mechanisms`, et 4 (génération de clés DSA et DH, RC4, génération de clés DES) sont refusés dans toutes. La liste complète, avec la famille et le statut de chaque mécanisme, est [`docs/MECHANISMS.md`](docs/MECHANISMS.md). KMAC a été retiré et les deux mécanismes hybrides PQ retirés dans FreeHSM 2.x ; le module n'expose ni l'un ni les autres.
 
 ## Statut d'évaluation
 
 | Étape                                       | Statut | Évidence                                |
 |---------------------------------------------|--------|-----------------------------------------|
-| Code source en C11 strict                   | ✅     | `Makefile` (`-Werror -Wpedantic`)        |
-| Frontière cryptographique unique            | ✅     | `docs/FIPS_140_3.md` §2                 |
-| Secure heap mlock-é pour SSP                | ✅     | `src/fhsm_memory.c`                     |
-| State machine FIPS 140-3 §7.4.2             | ✅     | `src/fhsm_state.c`                      |
-| KAT au démarrage (AES-GCM, SHA, HMAC, DRBG) | ✅     | `kat/fhsm_kat_vectors.c`                |
-| **Intégrité au démarrage** (SHA-256 .so)    | ✅     | `src/fhsm_integrity.c` + `scripts/sign_module.sh` |
-| Audit log HMAC chaîné                       | ✅     | `src/fhsm_audit.c`                      |
-| Algorithmes restreints au set approuvé      | ✅     | `FHSM_FIPS_ONLY = 1` par défaut          |
-| Throttle exponentiel + lockout PIN          | ✅     | `src/fhsm_token.c`                      |
-| **Mechanism dispatch complet (78 `CKM_*`)** | ✅     | `scripts/gen_p11_thunks.py` + `src/gen/`|
-| Security Policy non-propriétaire            | ✅     | `docs/FIPS_140_3.md`                    |
-| Target of Evaluation CC EAL4+               | ✅     | `docs/EAL4_PLUS.md`                     |
+| Rust, sans avertissement de lint            | ✅     | `.github/workflows/ci.yml` (rustfmt, clippy `-D warnings`) |
+| Frontière cryptographique unique            | ✅     | `docs/FIPS_140_3.md` §2 (décrit le C ; à réécrire) |
+| Secure heap mlock-é pour SSP                | ✅     | `modernized/pqHSM/crypto/src/mem.rs` |
+| State machine FIPS 140-3 §7.4.2             | ✅     | `modernized/pqHSM/core/src/state.rs` |
+| KAT au démarrage (AES-GCM, SHA, HMAC, DRBG) | ✅     | `modernized/pqHSM/selftest/src/kat/vectors.rs` |
+| **Intégrité au démarrage** (SHA-384 .so)    | ✅     | `modernized/pqHSM/selftest/src/integrity.rs` + `scripts/sign_module.sh` |
+| Audit log HMAC chaîné                       | ✅     | `modernized/pqHSM/audit/src/chain.rs` |
+| Algorithmes restreints au set approuvé      | ✅     | `make` par défaut `PROFILE=nist-approved-only` |
+| Throttle exponentiel + lockout PIN          | ✅     | `modernized/pqHSM/token/src/token.rs` |
+| **Mechanism dispatch complet (105 `CKM_*`)** | ✅     | `scripts/gen_p11_thunks.py` + `modernized/pqHSM/core/src/mechs/table.rs` |
+| Security Policy non-propriétaire            | ✅     | `docs/FIPS_140_3.md` (décrit le C ; à réécrire) |
+| Target of Evaluation CC EAL4+               | ✅     | `docs/EAL4_PLUS.md` (décrit le C ; à réécrire) |
 | Référence mécanismes auto-générée           | ✅     | `docs/MECHANISMS.md`                    |
-| **Handlers concrets** (66 approuvés)        | ✅     | `src/dispatch/` 9 fichiers, 1 975 l.   |
-| **KMAC + KDF concat + hybrides PQ**         | ✅     | `dispatch_{kmac,concat,hybrid}*.c`      |
-| **Parser CAVP `.rsp` + 83 vecteurs**        | ✅     | `kat/fhsm_kat_rsp.c` + `kat/cavp/`      |
+| **Handlers concrets**                       | ✅     | `modernized/pqHSM/p11/src/ffi/` |
+| **KDF Concatenate / XOR**                   | ✅     | `modernized/pqHSM/p11/src/ffi/derive.rs` |
+| **Parser CAVP `.rsp` + 83 vecteurs**        | ✅     | `modernized/pqHSM/selftest/src/kat/cavp.rs` + `kat/cavp/` |
 | CAVP test vectors (full set 100+/algo)      | 🟡     | infrastructure prête, full à télécharger|
-| **Reproducible build** (Dockerfile pinné)   | ✅     | `Dockerfile.build` + `make dist-verify` |
-| **Docs CC EAL4+ complètes** (ATE/AVA/ALC/AGD)| ✅    | 8 documents dans `docs/`                |
-| Tests fuzzing + coverage ≥ 95 %             | ⏳     | infra à brancher (AFL++ + lcov)         |
+| **Reproducible build** (Dockerfile pinné)   | ✅     | `Dockerfile.build` + job CI `reproducibility` (`.github/workflows/ci.yml`) |
+| **Docs CC EAL4+ complètes** (ATE/AVA/ALC/AGD)| ✅    | 8 documents dans `docs/` (décrit le C ; à réécrire) |
+| Tests fuzzing + coverage ≥ 95 %             | 🟡     | cargo-fuzz sur sept cibles (`.github/workflows/fuzz.yml`) ; couverture non mesurée |
 | Provider OpenSSL FIPS validé                | n/a    | choix de déploiement : le module tourne contre le provider que l'exploitant installe |
 | Audit code par tiers (lab CC)               | ⏳     | étape payante                            |
 | Soumission CMVP / labo CC                   | n/a    | non prévue — voir la note sur la certification en tête de page |
 
 Légende : ✅ implémenté · 🟡 partiel/scaffold · ⏳ à faire · n/a hors périmètre
 
-## Ce qui reste à faire
-
-1. ~~Compléter le mechanism dispatch~~ — **fait** (`scripts/gen_p11_thunks.py` couvre 78 mécanismes ; `make generate` régénère header + dispatch + doc).
-2. ~~Implémenter les handlers concrets dans `src/dispatch/`~~ — **fait** (10 fichiers, ~2 400 l. : digest, HMAC, AES complet, KDF, RSA/EC/EdDSA via EVP_PKEY, PQ provider-aware, KMAC, KDF concat, hybrides PQ).
-3. ~~Charger les vecteurs CAVP (infrastructure + sample)~~ — **fait** (`kat/fhsm_kat_rsp.c` parseur streaming + 83 vecteurs cross-validés Python). **Reste à télécharger le set complet** (100+ vecteurs/algo) depuis ACVP-Server.
-4. ~~Patcher l'intégrité~~ — **fait** (`src/fhsm_integrity.c` + section ELF `.fhsm_digest` + `scripts/sign_module.sh` two-pass, hook dans `crypto_init` avant chargement du provider FIPS).
-5. ~~Reproducible build~~ — **fait** (`Dockerfile.build` pinné par digest + `scripts/build_reproducible.sh` + `scripts/verify_reproducibility.sh` + `make dist-verify`, voir `docs/REPRODUCIBLE_BUILD.md`).
-6. ~~Documentation CC EAL4+ supplémentaire~~ — **fait** (`docs/ATE_FUN.md` + `docs/AVA_VAN.md` + `docs/ALC_CMC.md` + `docs/AGD_PRE.md` + `docs/AGD_OPE.md`).
-7. **Audit code par tiers** : souhaitable, et payant. Ouvert à qui voudrait le faire — le code, les documents d'évaluation et la compilation reproductible sont publics précisément pour que ce soit possible sans nous demander la permission.
-8. ~~**Soumission CMVP**~~ — **abandonné, définitivement.** Un dossier CST-L1 coûte plus que ce projet n'aura jamais, et ce coût est la barrière même que le projet existe pour contourner. Les documents d'évaluation restent écrits selon la méthodologie, et publiés comme exemples travaillés.
-9. ~~**Soumission CC EAL4+**~~ — **abandonné, même raison.** Ce qu'un certificat atteste, la discipline peut le rendre vérifiable : par quiconque, gratuitement.
-
 ## Compatibilité avec le POC Python
 
 **L'API est compatible ; les fichiers de token ne le sont pas.**
 
-Une application PKCS#11 qui parlait au POC Python parle au module C sans changer une ligne : même interface, même `SONAME`. C'est la moitié qui tient.
+Une application PKCS#11 qui parlait au POC Python parle au module sans changer une ligne : même interface ; la bibliothèque est `libpqhsm.so`, installée avec un lien `libfreehsm.so`. C'est la moitié qui tient.
 
-En revanche il n'y a **aucune interopérabilité au niveau des octets**. Le POC utilisait une disposition JSON ; le module C utilise un format binaire à champs fixes, pour une analyse en temps constant, sans allocation sur le chemin chaud et avec une surface d'analyse minimale — voir `docs/TOKEN_STORE_FORMAT.md`, qui fait foi. **Un `.tok` produit par le POC ne s'ouvre pas ici.** La migration se fait en réimportant les objets, pas en copiant les fichiers.
+En revanche il n'y a **aucune interopérabilité au niveau des octets**. Le POC utilisait une disposition JSON ; le module utilise un format binaire à champs fixes, pour une analyse en temps constant, sans allocation sur le chemin chaud et avec une surface d'analyse minimale — voir `docs/TOKEN_STORE_FORMAT.md`, qui fait foi. **Un `.tok` produit par le POC ne s'ouvre pas ici.** La migration se fait en réimportant les objets, pas en copiant les fichiers.
 
 *Ce paragraphe affirmait le contraire jusqu'au 2026-08-30 : une identité « byte-pour-byte » en JSON, garantie par un `tests/test_token_interop.c` qui n'a jamais existé, et une migration par simple substitution de bibliothèque. `docs/TOKEN_STORE_FORMAT.md` disait déjà l'inverse ; la correction n'avait été portée que là.*
 
@@ -252,12 +171,12 @@ En revanche il n'y a **aucune interopérabilité au niveau des octets**. Le POC 
 
 ## Synthèse
 
-- **C11 strict** durci (`-Werror -Wpedantic -fstack-protector-strong …`), frontière cryptographique unique (`libfreehsm.so` + provider FIPS OpenSSL 3.x).
-- **78 `CKM_*`** dispatchables (66 FIPS-approved + 12 legacy rejetés) générés depuis une source unique de vérité auditable (`scripts/gen_p11_thunks.py`).
-- **66 handlers concrets** dans `src/dispatch/` (10 fichiers, ~2 400 l.) : SHA-2/3/SHAKE, HMAC, AES-{GCM,CBC,CTR,CCM,KW,KWP,CMAC}, **KMAC128/256**, RSA-PSS/OAEP, ECDSA, EdDSA, ECDH/X25519/X448, ML-KEM/DSA, SLH-DSA, PBKDF2, HKDF, NIST PRF KDF, **CONCATENATE/XOR**, et 2 mécanismes **hybrides PQ + classique** (KEM X25519+ML-KEM-768, signature Ed25519+ML-DSA-65).
-- **Boot self-test FIPS 140-3 §7.10.2** : section ELF `.fhsm_digest` patchée post-build par `scripts/sign_module.sh`, vérification SHA-256 du `.so` (zone digest zéroizée) au `C_Initialize` avant chargement du provider FIPS. État ERROR latché irrécouvrable en cas de mismatch.
-- **Build reproductible** : `Dockerfile.build` pinné par digest Debian 12.5 + apt versions exactes + OpenSSL 3.0.13 source SHA-256-vérifiée. `make dist-verify` build deux fois et assert SHA-256 identiques. Cf. `docs/REPRODUCIBLE_BUILD.md`.
-- **Parser CAVP `.rsp`** (`kat/fhsm_kat_rsp.c`, 461 l.) avec 6 runners + **83 vecteurs samples** cross-validés Python (`kat/cavp/`). Walker pour ingérer le jeu complet (`FHSM_KAT_DIR=…`).
+- **Rust** (édition 2024 ; rustfmt et clippy `-D warnings` en CI), frontière cryptographique unique (`libpqhsm.so` + provider FIPS OpenSSL 3.x).
+- **105 `CKM_*`** (92 approuvés par le NIST + 13 non approuvés : 9 seulement avec `PROFILE=all-mechanisms`, 4 dans aucune construction) générés depuis une source unique de vérité auditable (`scripts/gen_p11_thunks.py`).
+- **Handlers concrets** dans `modernized/pqHSM/p11/src/ffi/`, un fichier par opération (digest, sign, crypt, derive, kem, keygen, wrap) : SHA-2/3/SHAKE, HMAC, AES-{GCM,CBC,CTR,CCM,KW,KWP,CMAC}, RSA-PSS/OAEP, ECDSA, EdDSA, ECDH/X25519/X448, ML-KEM/DSA, SLH-DSA, PBKDF2, HKDF, NIST PRF KDF, **CONCATENATE/XOR**.
+- **Boot self-test FIPS 140-3 §7.10.2** : section ELF `.fhsm_digest` patchée post-build par `scripts/sign_module.sh`, vérification SHA-384 du `.so` (zone digest zéroizée) au `C_Initialize` avant chargement du provider FIPS. État ERROR latché irrécouvrable en cas de mismatch.
+- **Build reproductible** : `Dockerfile.build` pinné par digest Debian 13 + Rust 1.99.1 vérifié par SHA-256. `make` remappe le chemin du checkout, et le job CI `reproducibility` recompile dans un autre répertoire et assert SHA-256 identiques. Cf. `docs/REPRODUCIBLE_BUILD.md`.
+- **Parser CAVP `.rsp`** (`modernized/pqHSM/selftest/src/kat/cavp.rs`) + **83 vecteurs samples** cross-validés Python (`kat/cavp/`).
 - **10 documents d'évaluation** (~73 KiB) couvrant l'intégralité du dossier CC EAL4+ + FIPS 140-3 :
   - `FIPS_140_3.md` Security Policy non-propriétaire
   - `EAL4_PLUS.md` Target of Evaluation
@@ -269,5 +188,5 @@ En revanche il n'y a **aucune interopérabilité au niveau des octets**. Le POC 
   - `ALC_CMC.md` configuration management + life-cycle (ALC_CMC.4)
   - `AGD_PRE.md` guide d'installation administrateur (AGD_PRE.1)
   - `AGD_OPE.md` manuel opérationnel + service reference (AGD_OPE.1)
-- **~ 8 000 lignes** de code C + Python + Markdown réparties sur 40+ fichiers.
+- **~ 62 000 lignes** de Rust réparties sur 12 crates.
 - **Roadmap restante** : audit code par tiers (cabinet accrédité), soumission CMVP, soumission CC EAL4+ (étapes commerciales 12-24 mois).

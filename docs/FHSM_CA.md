@@ -3,16 +3,31 @@ SPDX-FileCopyrightText: 2026 Afchine Madjlessi <afchine.mad@gmail.com>
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# `fhsm-ca` --- issuing, revoking and answering for a CA
+# `pqhsm-ca` --- issuing, revoking and answering for a CA
 
-`fhsm-ca` is the issuing side of the pair. `fhsm-csr` makes keys and requests
+`pqhsm-ca` is the issuing side of the pair. `pqhsm-csr` makes keys and requests
 and signs the CA's own certificate; everything a CA does *to somebody else's*
 request happens here: issuing it, recording its revocation, publishing a
 revocation list, and answering OCSP.
 
+Installed by `sudo make install` as `/opt/freehsm/bin/pqhsm-ca`; the old name
+`fhsm-ca` remains a link to it for one release.
+
+**On an installed host**, the examples below leave three things out. The tools are in
+`/opt/freehsm/bin`, which is not on `PATH`; they load `./libfreehsm.so` unless
+`--module` names another module; and the token directory, `/var/lib/freehsm/tokens`,
+is open to the user `freehsm` only. So run them as that user, with the module named:
+
+```bash
+sudo -u freehsm /opt/freehsm/bin/pqhsm-ca ... --module /opt/freehsm/lib/libpqhsm.so
+```
+
+Not as root: the files a tool creates there would be root's, and `pqhsm-service`,
+which runs as `freehsm`, could no longer open the token.
+
 The CA's private key lives in a PKCS#11 module and never leaves it. Every
 signature below is made by the module through `C_Sign`, with the algorithm the
-key was generated for (`fhsm-csr keygen --alg`, see
+key was generated for (`pqhsm-csr keygen --alg`, see
 [`FHSM_CSR.md`](FHSM_CSR.md)): the post-quantum composite, ECDSA, RSA-PSS or
 PKCS#1 v1.5, Ed25519 or ML-DSA. No command here takes an algorithm; each reads
 the CA's key.
@@ -35,18 +50,19 @@ algorithm produces here is checked by the `openssl` command line in
 ## Synopsis
 
 ```
-fhsm-ca issue  --label NAME --ca-cert FILE --csr FILE
-               [--profile end-entity|ocsp-responder]
-               [--subject DN] [--san LIST] [--crl-url URL]...
-               [--days N] [--out FILE] [--pem]
-fhsm-ca revoke --db FILE --serial HEX [--reason NAME] [--date WHEN]
-fhsm-ca crl    --label NAME --ca-cert FILE --db FILE
-               [--days N] [--out FILE] [--pem]
-fhsm-ca ocsp-respond --label NAME --ca-cert FILE --db FILE --req FILE
-               [--responder-cert FILE] [--days N] [--out FILE]
+pqhsm-ca issue  --label NAME --ca-cert FILE --csr FILE
+                [--profile end-entity|ocsp-responder]
+                [--subject DN] [--san LIST] [--crl-url URL]...
+                [--days N] [--out FILE] [--pem]
+pqhsm-ca revoke --db FILE --serial HEX [--reason NAME] [--date WHEN]
+pqhsm-ca crl    --label NAME --ca-cert FILE --db FILE
+                [--days N] [--out FILE] [--pem]
+pqhsm-ca ocsp-respond --label NAME --ca-cert FILE --db FILE --req FILE
+                [--responder-cert FILE] [--days N] [--out FILE]
 ```
 
-The PIN is read from the `FHSM_PIN` environment variable. There is no `--pin`
+The PIN is read from the `FHSM_PIN` environment variable (`PQHSM_PIN` first,
+when set), or asked for at a terminal when it is unset. There is no `--pin`
 option, and passing one is refused rather than ignored: an argument is visible
 in `ps` to every user on the machine, and a tool that offers the convenient
 insecure option is a tool whose users take it.
@@ -55,20 +71,20 @@ insecure option is a tool whose users take it.
 
 ## `issue` --- signing somebody else's request
 
-`fhsm-csr root` signs the CA's own certificate. Signing somebody else's
-request is `fhsm-ca issue`:
+`pqhsm-csr root` signs the CA's own certificate. Signing somebody else's
+request is `pqhsm-ca issue`:
 
 ```bash
-fhsm-ca issue --label root-ca --ca-cert root.crt --csr web01.csr \
-              --days 365 --out web01.crt
+pqhsm-ca issue --label root-ca --ca-cert root.crt --csr web01.csr \
+               --days 365 --out web01.crt
 ```
 
 Alternative names come from `--san`, in the syntax you already know:
 
 ```bash
-fhsm-ca issue --label root-ca --ca-cert root.crt --csr web01.csr \
-              --san "DNS:web01.exemple.fr,DNS:www.exemple.fr,IP:10.0.0.7" \
-              --out web01.crt
+pqhsm-ca issue --label root-ca --ca-cert root.crt --csr web01.csr \
+               --san "DNS:web01.exemple.fr,DNS:www.exemple.fr,IP:10.0.0.7" \
+               --out web01.crt
 ```
 
 `DNS:`, `IP:`, `email:` and `URI:` are accepted. Anything malformed — a missing
@@ -80,10 +96,10 @@ from a certificate is a name you believe is covered and is not.
 rather than comma-separate:
 
 ```bash
-fhsm-ca issue --label root-ca --ca-cert root.crt --csr web01.csr \
-              --crl-url "http://crl.exemple.fr/exemple-root.crl" \
-              --crl-url "ldap://ldap.exemple.fr/cn=CRL,ou=CA,o=Exemple?certificateRevocationList" \
-              --out web01.crt
+pqhsm-ca issue --label root-ca --ca-cert root.crt --csr web01.csr \
+               --crl-url "http://crl.exemple.fr/exemple-root.crl" \
+               --crl-url "ldap://ldap.exemple.fr/cn=CRL,ou=CA,o=Exemple?certificateRevocationList" \
+               --out web01.crt
 ```
 
 It repeats because an LDAP URI carries commas inside its DN, and a comma
@@ -148,12 +164,12 @@ Two commands, deliberately separate:
 
 ```bash
 # record a revocation --- no key, no PIN, nothing signed
-fhsm-ca revoke --db ca.db --serial 5A223663B7571B2345CC3E06A2F4E3DB6899713F \
-               --reason keyCompromise
+pqhsm-ca revoke --db ca.db --serial 5A223663B7571B2345CC3E06A2F4E3DB6899713F \
+                --reason keyCompromise
 
 # publish the signed list
-fhsm-ca crl --label root-ca --ca-cert root-ca.crt --db ca.db \
-            --days 30 --out ca.crl
+pqhsm-ca crl --label root-ca --ca-cert root-ca.crt --db ca.db \
+             --days 30 --out ca.crl
 ```
 
 They are separate because recording a revocation is urgent and may fall to
@@ -204,10 +220,16 @@ nothing. Reading a database only partly would produce a list missing
 revocations, and a list missing revocations is a signed statement that a
 compromised certificate is still good — worse than publishing none at all.
 
-**There is no locking.** This is a single-operator tool for small
-authorities; two people running `revoke` at the same moment is a situation it
-does not handle. Saying so is more useful than a lock that would only narrow
-the window.
+**The database is locked.** `revoke` holds an exclusive lock on the file from
+before it reads it to after it saves it, `crl` while it reserves its number,
+and `ocsp-respond` a shared one while it reads; two people running `revoke` at
+the same moment both have their revocation kept. A command that cannot take
+the lock within 10 seconds changes nothing and exits 2:
+
+```
+pqhsm-ca: ca.db is locked by another process; gave up after 10 seconds.
+  Nothing was changed.
+```
 
 ### What a verifier sees
 
@@ -257,12 +279,12 @@ read the same database.
 openssl ocsp -issuer ca.pem -cert leaf.pem -reqout req.der
 
 # the CA answers it
-fhsm-ca ocsp-respond --label ca --ca-cert ca.der --db ca.db \
-                     --req req.der --out resp.der
+pqhsm-ca ocsp-respond --label ca --ca-cert ca.der --db ca.db \
+                      --req req.der --out resp.der
 ```
 
 ```
-fhsm-ca: 1 asked, 1 ours (1 revoked), 0 unknown, valid 7 days, nonce echoed.
+pqhsm-ca: 1 asked, 1 ours (1 revoked), 0 unknown, valid 7 days, nonce echoed.
 ```
 
 `--days` sets `nextUpdate`, seven by default. A response is a statement with an
@@ -362,18 +384,18 @@ break that: the CA issues a *responder* certificate, and that certificate's key
 
 ```bash
 # 1. a key and a request for the responder, like any other subject
-fhsm-csr keygen --label ocsp01
-fhsm-csr csr    --label ocsp01 --subject "/O=Exemple/CN=OCSP Responder" \
-                --out ocsp01.csr
+pqhsm-csr keygen --label ocsp01
+pqhsm-csr csr    --label ocsp01 --subject "/O=Exemple/CN=OCSP Responder" \
+                 --out ocsp01.csr
 
 # 2. the CA issues it, once, with the offline key
-fhsm-ca issue --label root-ca --ca-cert root.crt --csr ocsp01.csr \
-              --profile ocsp-responder --out ocsp01.crt
+pqhsm-ca issue --label root-ca --ca-cert root.crt --csr ocsp01.csr \
+               --profile ocsp-responder --out ocsp01.crt
 
 # 3. from then on the responder answers, and the CA key stays away
-fhsm-ca ocsp-respond --label ocsp01 --ca-cert root.crt --db ca.db \
-                     --req req.der --responder-cert ocsp01.crt \
-                     --out resp.der
+pqhsm-ca ocsp-respond --label ocsp01 --ca-cert root.crt --db ca.db \
+                      --req req.der --responder-cert ocsp01.crt \
+                      --out resp.der
 ```
 
 `--label` then names the *delegate's* key, not the CA's. The response carries
@@ -420,8 +442,8 @@ that trade is theirs to make, not this tool's. Past 90 days it prints a NOTE
 saying what is being traded away. It issues the certificate.
 
 ```
-$ fhsm-ca issue ... --profile ocsp-responder --days 400
-fhsm-ca: NOTE -- 400 days for a delegated responder.
+$ pqhsm-ca issue ... --profile ocsp-responder --days 400
+pqhsm-ca: NOTE -- 400 days for a delegated responder.
   It carries id-pkix-ocsp-nocheck, so revoking it is not something
   a verifier will observe: ...
 ```
@@ -434,7 +456,7 @@ default that was silently long would be a policy pretending to be nothing.
 ## Limitations
 
 **No `ocsp-verify`.** Nothing in this project verifies a composite OCSP
-response yet, and OpenSSL cannot. `fhsm-sign cms-verify` does the equivalent
+response yet, and OpenSSL cannot. `pqhsm-sign cms-verify` does the equivalent
 for CMS; the OCSP counterpart is not written. Until it is, a response's
 signature can be checked only by code you write against
 `fhsm_composite_verify`. This bears directly on the delegated responder above:
@@ -455,7 +477,7 @@ reason.
 
 **Publishing the list is still yours.** `--crl-url` puts the address in the
 certificates you issue, so a verifier knows where to look — but nothing here
-uploads the file. Whatever `fhsm-ca crl --out` produced has to reach that URL
+uploads the file. Whatever `pqhsm-ca crl --out` produced has to reach that URL
 by your own means, and it has to be replaced before its `nextUpdate` passes.
 
 **Private and loopback addresses are accepted.** A public CA must refuse them;
@@ -480,10 +502,10 @@ certificate. Serials are 20 random octets.
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | Usage error, `FHSM_PIN` unset, or `--pin` passed |
-| `2` | Module could not be loaded, or a PKCS#11 call failed |
+| `1` | Usage error, `FHSM_PIN` unset with no terminal to ask at, or `--pin` passed |
+| `2` | Module could not be loaded, or a PKCS#11 call failed; `--days` not a positive whole number; the database locked by another process |
 | `3` | No key with that label, or more than one; or a malformed revocation database |
-| `4` | The request's signature does not match the key it carries (`fhsm-ca issue`) |
+| `4` | The request's signature does not match the key it carries (`pqhsm-ca issue`) |
 | `5` | That serial is already revoked; the database was left unchanged |
 
 Two keys sharing a label is refused rather than resolved by taking the first
@@ -495,7 +517,7 @@ that fails.
 ## Troubleshooting
 
 **`C_OpenSession failed (0xe0)`** — `CKR_TOKEN_NOT_PRESENT`. The slot has no
-initialised token. Run `fhsm-token init` first (see
+initialised token. Run `pqhsm-token init` first (see
 [`FHSM_TOKEN.md`](FHSM_TOKEN.md)), and check `FHSM_TOKENS_DIR` points where you
 think it does.
 
@@ -516,10 +538,10 @@ tool looks for objects whose `CKA_LABEL` matches exactly.
 ---
 
 
-**`C_Sign failed` after `--responder-cert`** --- `--label` names the delegate's
-key when a responder certificate is given, not the CA's. Passing the CA label
-with someone else's certificate signs with a key that does not match it, and
-the answer is refused by every verifier that reads it.
+**Responses every verifier refuses, after `--responder-cert`** --- `--label`
+names the delegate's key when a responder certificate is given, not the CA's.
+Passing the CA label with someone else's certificate signs with a key that does
+not match it, and the answer is refused by every verifier that reads it.
 
 ---
 

@@ -64,7 +64,7 @@ Access control:
 
 `test_robustness_args`, `test_op_state`, `test_fips_digests`,
 `test_attributes`, `test_input_validation`, `test_session_objects`
-(all wired into `make tests`), plus the standalone
+(all now in `tests/abi/`, run by `make test` against the Rust module), plus the standalone
 `scripts/pkcs11_check_summary.py`.
 
 ## Remaining (documented, non-defect or scoped follow-ups)

@@ -3,13 +3,28 @@ Copyright 2026 Afchine Madjlessi <afchine.mad@gmail.com>
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# `fhsm-crypt` — keys that do not sign, and files encrypted with them
+# `pqhsm-crypt` — keys that do not sign, and files encrypted with them
 
 Lists and deletes what a token holds, generates keys for encryption and MACs,
 describes any object's attributes, and encrypts and decrypts files for a key
-held in a PKCS#11 module. Signature keys stay with `fhsm-csr keygen`
+held in a PKCS#11 module. Signature keys stay with `pqhsm-csr keygen`
 ([`FHSM_CSR.md`](FHSM_CSR.md)); each tool, given the other's algorithm, names
 the other.
+
+Installed by `sudo make install` as `/opt/freehsm/bin/pqhsm-crypt`; the old name
+`fhsm-crypt` remains a link to it for one release.
+
+**On an installed host**, the examples below leave three things out. The tools are in
+`/opt/freehsm/bin`, which is not on `PATH`; they load `./libfreehsm.so` unless
+`--module` names another module; and the token directory, `/var/lib/freehsm/tokens`,
+is open to the user `freehsm` only. So run them as that user, with the module named:
+
+```bash
+sudo -u freehsm /opt/freehsm/bin/pqhsm-crypt ... --module /opt/freehsm/lib/libpqhsm.so
+```
+
+Not as root: the files a tool creates there would be root's, and `pqhsm-service`,
+which runs as `freehsm`, could no longer open the token.
 
 The design and its reasons are in [`fhsm-crypt-plan.md`](fhsm-crypt-plan.md);
 `fhsm-gui` does the same work in its Token and Encryption tabs
@@ -20,17 +35,18 @@ The design and its reasons are in [`fhsm-crypt-plan.md`](fhsm-crypt-plan.md);
 ## Synopsis
 
 ```
-fhsm-crypt list    [--class key|cert|all]
-fhsm-crypt show    --label NAME [--class key|cert|all]
-fhsm-crypt keygen  --label NAME --alg aes128|aes256|hmac|rsa-oaep
-fhsm-crypt delete  --label NAME [--class key|cert|all] [--yes]
-fhsm-crypt encrypt --key LABEL  --in FILE --out FILE.p7m
-fhsm-crypt encrypt --cert CERT  --in FILE --out FILE.p7m
-fhsm-crypt decrypt --in FILE.p7m --out FILE
+pqhsm-crypt list    [--class key|cert|all]
+pqhsm-crypt show    --label NAME [--class key|cert|all]
+pqhsm-crypt keygen  --label NAME --alg aes128|aes256|hmac|rsa-oaep
+pqhsm-crypt delete  --label NAME [--class key|cert|all] [--yes]
+pqhsm-crypt encrypt --key LABEL  --in FILE --out FILE.p7m
+pqhsm-crypt encrypt --cert CERT  --in FILE --out FILE.p7m
+pqhsm-crypt decrypt --in FILE.p7m --out FILE
 ```
 
 Every command takes `--module PATH` and `--slot N`. The PIN is read from
-`FHSM_PIN`, except by `encrypt --cert`, which needs neither the module nor a
+`FHSM_PIN` (`PQHSM_PIN` first, when set), or asked for at a terminal when it
+is unset, except by `encrypt --cert`, which needs neither the module nor a
 PIN.
 
 ---
@@ -38,17 +54,17 @@ PIN.
 ## Example
 
 ```bash
-export FHSM_PIN=…
+export PQHSM_PIN=…
 
-fhsm-crypt keygen  --label archive --alg aes256
-fhsm-crypt encrypt --key archive --in ledger.csv --out ledger.csv.p7m
-fhsm-crypt decrypt --in ledger.csv.p7m --out ledger-restored.csv
-# fhsm-crypt: ledger.csv.p7m decrypted with "archive" into ledger-restored.csv
+pqhsm-crypt keygen  --label archive --alg aes256
+pqhsm-crypt encrypt --key archive --in ledger.csv --out ledger.csv.p7m
+pqhsm-crypt decrypt --in ledger.csv.p7m --out ledger-restored.csv
+# pqhsm-crypt: ledger.csv.p7m decrypted with "archive" into ledger-restored.csv
 
-fhsm-crypt keygen  --label operator --alg rsa-oaep
+pqhsm-crypt keygen  --label operator --alg rsa-oaep
 # Anyone with the operator's certificate can now encrypt for them,
 # without a token and without a PIN:
-fhsm-crypt encrypt --cert operator.pem --in report.pdf --out report.pdf.p7m
+pqhsm-crypt encrypt --cert operator.pem --in report.pdf --out report.pdf.p7m
 ```
 
 ---
@@ -98,8 +114,8 @@ with one recipient:
 | an AES key on the token | `KEKRecipientInfo`, named by the key's label | wrapped by that key with AES key wrap (RFC 3394) |
 | an `rsa-oaep` pair, or a certificate's RSA key | `KeyTransRecipientInfo`, named by subjectKeyIdentifier, or by issuer and serial for a certificate without one | RSAES-OAEP, SHA-256, MGF1-SHA-256 |
 
-`openssl cms -decrypt` reads every file `fhsm-crypt` writes, given the key, and
-`fhsm-crypt decrypt` reads what `openssl cms -encrypt` writes for the same
+`openssl cms -decrypt` reads every file `pqhsm-crypt` writes, given the key, and
+`pqhsm-crypt decrypt` reads what `openssl cms -encrypt` writes for the same
 recipients — with `-secretkey`, or with
 `-keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -keyopt rsa_mgf1_md:sha256`.
 Both directions are tested.

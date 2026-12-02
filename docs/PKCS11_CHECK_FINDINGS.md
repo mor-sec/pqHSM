@@ -1,5 +1,8 @@
 # pkcs11-check Findings Triage (#125)
 
+<!-- pqhsm-doc: record -->
+> **A record.** FreeHSM's pkcs11-check triage of its C module, kept as it was; the targets and paths it names are the C's.
+
 *First external-harness run, 2026-07-10, against libfreehsm.so
 (v1.4.0 line + #108/#110). pkcs11-check by Denis Mingulov.*
 

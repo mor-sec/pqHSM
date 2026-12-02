@@ -102,8 +102,9 @@ install:
 	-setcap 'cap_ipc_lock=+ep' $(LIBDIR)/libpqhsm.so
 	id -u $(SYSUSER) >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d $(STATEDIR) $(SYSUSER)
 	install -d -o $(SYSUSER) -g $(SYSUSER) -m 700 $(STATEDIR)/tokens $(STATEDIR)/audit $(STATEDIR)/kek
-	test -f $(ETCDIR)/freehsm.conf || printf '# freehsm.conf --- runtime configuration.\n#\n# Every key below is read by the module. Nothing else is: the rest of the\n# module is configured at compile time (FHSM_PIN_MAX_FAILED, the PBKDF2\n# iteration count, the throttle curve) or through the environment\n# (FHSM_TOKENS_DIR, FHSM_MODE). Until v1.6.0 this file listed nine keys and\n# no code read any of them -- a file that promises controls nothing enforces.\n\n# Runtime mode: strict | permissive. Overridden by the FHSM_MODE environment\n# variable. `strict` refuses the thirteen mechanisms NIST has not approved;\n# `permissive` runs them. The former spellings `fips` and `legacy` are still\n# accepted and print a note naming the replacement.\n#\n# NOTE its narrow scope. This is one of two axes, and it is the second one:\n# which mechanisms the PKCS#11 API advertises at all is fixed when the module\n# is built (make PROFILE=nist-approved-only|all-mechanisms) and\n# cannot be changed here. A mechanism the build left out cannot be turned on\n# by this key; this key only decides whether a compiled-in but unapproved\n# mechanism is allowed to run.\nmode = permissive\n\n# Size of the mlock(2)-ed secure heap holding key material, in KiB.\n# Range 64..65536, rounded UP to a power of two (the arena allocator requires\n# one). Out-of-range or unparseable values fall back to the compiled default.\n# Raise this if the module reports CKR_DEVICE_MEMORY when loading a token with\n# many private keys.\nsecure_heap_kb = 8192\n' > $(ETCDIR)/freehsm.conf
+	test -f $(ETCDIR)/freehsm.conf || printf '# freehsm.conf --- runtime configuration.\n#\n# One key is read, secure_heap_kb. The rest is fixed when the module is\n# built: make PROFILE=nist-approved-only|all-mechanisms decides which\n# mechanisms exist, and is the only mode switch (the C'\''s mode key never\n# controlled anything and is not read). The environment gives the token\n# directory and the like (PQHSM_TOKENS_DIR).\n\n# Size of the mlock(2)-ed secure heap holding key material, in KiB.\n# Range 64..65536, rounded UP to a power of two (the arena allocator requires\n# one). Out-of-range or unparseable values fall back to the compiled default.\n# Raise this if the module reports CKR_DEVICE_MEMORY when loading a token with\n# many private keys.\nsecure_heap_kb = 8192\n' > $(ETCDIR)/freehsm.conf
 	chmod 0644 $(ETCDIR)/freehsm.conf
+	@! grep -q '^[[:space:]]*mode[[:space:]]*=' $(ETCDIR)/freehsm.conf || echo "[install] WARNING: $(ETCDIR)/freehsm.conf sets mode, which nothing reads: the build profile is the only mode switch (Q16)"
 	install -o root -g root -m 0644 kat/cavp/*.rsp $(PREFIX)/share/kat/
 	for t in $(TOOLS); do \
 	    install -o root -g root -m 0755 out/pqhsm-$$t $(PREFIX)/bin/pqhsm-$$t && \
@@ -114,13 +115,16 @@ install:
 	@case "$$(cat out/profile)" in all-mechanisms*) \
 	    set -e; install -d -o root -g root -m 755 $(PREFIX)/libexec $(UNITDIR); \
 	    install -o root -g root -m 0755 out/pqhsm-service $(PREFIX)/libexec/pqhsm-service; \
+	    install -o root -g root -m 0644 docs/DEPLOYING_THE_SERVICE.md $(PREFIX)/share/doc/pqhsm/; \
 	    sed -e 's|^ExecStart=/usr/libexec/fhsm-service|ExecStart=$(PREFIX)/libexec/pqhsm-service|' \
+	        -e 's|^Documentation=file:///usr/share/doc/freehsm/|Documentation=file://$(PREFIX)/share/doc/pqhsm/|' \
 	        -e 's|^Environment=FHSM_|Environment=PQHSM_|' \
 	        -e 's|^#   install -m 0644 systemd/fhsm-service.service /etc/systemd/system/|#   installed by: make install|' \
 	        systemd/fhsm-service.service > $(UNITDIR)/pqhsm-service.service; \
 	    grep -q '^ExecStart=$(PREFIX)/libexec/pqhsm-service ' $(UNITDIR)/pqhsm-service.service; \
 	    echo "[install] $(PREFIX)/libexec/pqhsm-service, $(UNITDIR)/pqhsm-service.service";; \
-	*) echo "[install] the service is not installed: a nist-approved-only build's refuses to start (DIV-081)";; esac
+	*) echo "[install] the service is not installed: a nist-approved-only build's refuses to start (DIV-081)"; \
+	    [ ! -e $(PREFIX)/libexec/pqhsm-service ] || echo "[install] WARNING: an all-mechanisms pqhsm-service is still installed and links its own module: make uninstall removes it";; esac
 	install -o root -g root -m 0644 LICENSE NOTICE $(PREFIX)/share/doc/pqhsm/
 	install -o root -g root -m 0644 LICENSES/Apache-2.0.txt LICENSES/MIT.txt $(PREFIX)/share/doc/pqhsm/LICENSES/
 	@echo "[install] $(LIBDIR)/libpqhsm.so ($$(cat out/profile)), $(PREFIX)/bin/pqhsm-*"
@@ -132,11 +136,11 @@ uninstall:
 	@sleep 5
 	-systemctl disable --now pqhsm-service 2>/dev/null || true
 	-systemctl stop freehsm-bound-service 2>/dev/null || true
-	-shred -uz $(STATEDIR)/tokens/*.tok $(STATEDIR)/audit/*.audit.log $(STATEDIR)/kek/*.kek 2>/dev/null || true
+	-shred -uz $(STATEDIR)/tokens/* $(STATEDIR)/audit/* $(STATEDIR)/kek/* 2>/dev/null || true
 	rm -f $(LIBDIR)/libpqhsm.so $(LIBDIR)/libfreehsm.so $(ETCDIR)/freehsm.conf \
 	    $(UNITDIR)/pqhsm-service.service $(PREFIX)/libexec/pqhsm-service \
 	    $(PREFIX)/bin/pqhsm-audit $(PREFIX)/bin/freehsm-audit $(foreach t,$(TOOLS),$(PREFIX)/bin/pqhsm-$(t) $(PREFIX)/bin/fhsm-$(t))
-	rm -rf $(STATEDIR) $(PREFIX)/share/doc/pqhsm $(PREFIX)/share/kat
+	rm -rf $(STATEDIR) $(PREFIX)/share/doc/pqhsm $(PREFIX)/share/kat $(UNITDIR)/pqhsm-service.service.d
 	-systemctl daemon-reload 2>/dev/null || true
 	-userdel $(SYSUSER) 2>/dev/null || true
 	@echo "[uninstall] done"

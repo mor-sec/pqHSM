@@ -1,5 +1,8 @@
 # FreeHSM C — Rapport d'analyse de vulnérabilités (CC EAL4+ AVA_VAN.5)
 
+<!-- pqhsm-doc: describes-c -->
+> **Ce document décrit le module C.** Il a été écrit pour le C de FreeHSM, que pqHSM a remplacé par une réécriture en Rust (le C est conservé dans legacy/ comme oracle de test). Ses procédures, noms de fichiers et exemples sont ceux du C ; il sera réécrit pour le Rust dans une phase ultérieure. La construction et l'installation actuelles sont décrites dans README.fr.md.
+
 > English version: [`AVA_VAN.md`](AVA_VAN.md). In case of discrepancy, the English version prevails.
 
 **TOE :** FreeHSM Cryptographic Module (la version que vous avez construite ; `v1.0.0-FIPS`, dans les brouillons antérieurs, était un espace réservé et n'a jamais existé comme release)

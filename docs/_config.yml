@@ -1,5 +1,5 @@
-title: FreeHSM C
-description: An open-source PKCS#11 v3.2 cryptographic module under Simorgh Labs
+title: pqHSM
+description: A Rust modernization of FreeHSM, a PKCS#11 v3.2 software HSM
 theme: jekyll-theme-minimal
 markdown: kramdown
 plugins:

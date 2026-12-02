@@ -1,7 +1,7 @@
-# Wycheproof test runner for FreeHSM C
+# Wycheproof test runner for pqHSM
 
 This directory integrates **[Project Wycheproof][wp]** (originally by
-Google, now stewarded by C2SP) into the FreeHSM C test suite. Wycheproof
+Google, now stewarded by C2SP) into the pqHSM test suite. Wycheproof
 publishes thousands of crafted test vectors designed to surface subtle
 crypto bugs that conventional functional tests miss : timing-sensitive
 padding oracles, malformed signatures, edge-case scalars, curve confusion,
@@ -28,14 +28,21 @@ cd tests/wycheproof
 # 1. Fetch latest vectors (excluded from git -- ~30 MB JSON)
 ./fetch_vectors.sh
 
-# 2. Run all adapters against libfreehsm.so
-./run_wycheproof.py --module ../../libfreehsm.so
+# 2. Build the dev-bypass module, as wycheproof.yml does: it is unsigned,
+#    and runs on OpenSSL's default provider
+cargo build --release --locked --manifest-path ../../modernized/pqHSM/Cargo.toml \
+    -p pqhsm-module --features pqhsm-module/dev-bypass
+M=../../modernized/pqHSM/target/release/libpqhsm_module.so
+export FHSM_INTEGRITY_ALLOW_UNSIGNED=1 FHSM_KAT_ALLOW_FAIL=1 OPENSSL_CONF=/dev/null
 
-# 3. Or target a single adapter
-./run_wycheproof.py --module ../../libfreehsm.so --only ecdsa
+# 3. Run all adapters against it
+./run_wycheproof.py --module $M
 
-# 4. Smoke subset (~30 s, runs on every push)
-./run_wycheproof.py --smoke
+# 4. Or target a single adapter
+./run_wycheproof.py --module $M --only ecdsa
+
+# 5. Smoke subset (~30 s, runs on every pull request)
+./run_wycheproof.py --module $M --smoke
 ```
 
 ## Interpretation
@@ -58,7 +65,7 @@ failure on a **valid** vector is treated as a P1 issue.
 ## Why nightly and not on every commit
 
 The full Wycheproof suite is large (~20 minutes wall-clock for the python
-adapter on a single core). On every push we run only the smoke subset
+adapter on a single core). On every pull request we run only the smoke subset
 (`run_wycheproof.py --smoke`) ; the full sweep happens at 02:00 UTC.
 
 ## Reproducing the analysis
@@ -69,6 +76,7 @@ file and commit ; the runner stays bit-identical otherwise.
 
 ## See also
 
-* `kat/` — Known Answer Tests for FIPS self-test.
-* `tests/cavp_extended.c` — published-vector subset (current).
+* `kat/` — the CAVP vectors of the FIPS self-test, whose Known Answer Tests
+  are in `modernized/pqHSM/selftest/src/kat/`.
+* `modernized/pqHSM/selftest/src/ffi/evp.rs` — published-vector subset (current).
 * `tests/cavp/` — extended CAVP coverage (planned).

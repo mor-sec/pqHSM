@@ -4,18 +4,19 @@ SPDX-FileCopyrightText: 2026 Simorgh Labs
 -->
 # Network access over REST — the decision (#111)
 
-**Status: decided, and being built.** This document came first and still leads;
+**Status: decided and built.** This document came first and still leads;
 what it records is what was chosen, what was measured, and what the
 measurements forced us to change our minds about -- several times, including
 about claims made in this file.
 
-`service/fhsm_service.c` now exists, in four slices: the guards with no
+The service was built in C (`legacy/service/fhsm_service.c`), in four slices: the guards with no
 cryptography, then worker threads with a lazily grown session pool and a login
 from a systemd credential, then `POST /sign`, then fairness between identities
-and the refusal budget of `docs/RATE_LIMIT.md`. `POST /verify` follows, for the reason
-`RELEASE_v2.0.0-beta.md` gives: nothing off the shelf verifies a composite
+and the refusal budget of `docs/RATE_LIMIT.md`. `POST /verify` followed, for the reason
+`legacy/RELEASE_v2.0.0-beta.md` gives: nothing off the shelf verifies a composite
 signature, so a verifier is either our tool on the module's own machine, or
-this. What is *not* built is named at the end of this file rather than left to
+this. What ships now is its Rust rewrite, `modernized/pqHSM/service/`
+(`pqhsm-service`). What is *not* built is named at the end of this file rather than left to
 be inferred.
 
 Three things this document uncovered were built earlier, because they were
@@ -100,7 +101,7 @@ argument that this module can be audited.
 This paragraph used to end "nothing needs to be written for the transport",
 which was written before anyone tried to sign through it. **Nothing
 post-quantum crosses the socket.** Measured with
-`probes/rest/07_kit_mechanisms` against p11-kit 0.24.0:
+`legacy/probes/rest/07_kit_mechanisms` against p11-kit 0.24.0:
 
 | | mechanisms |
 |---|---|
@@ -141,7 +142,7 @@ is a patch to p11-kit, not a setting.
 **It does isolate the login, and the mechanism matters.** The worry was that a
 `p11-kit server` is one process, therefore one PKCS#11 application, therefore
 the first client to log in unlocks the token for everyone behind the socket.
-Measured with `probes/rest/06_kit_isolation`, two client processes on one
+Measured with `legacy/probes/rest/06_kit_isolation`, two client processes on one
 socket:
 
 ```
@@ -198,7 +199,7 @@ reported the opposite in `03_login_shared` has proved nothing.
 by name and exited when one was missing, so `--module .../p11-kit-client.so`
 answered *"C_Initialize missing"* against a module that is entirely correct —
 the standard requires exactly one exported symbol. The probes in
-`probes/rest/` had the same defect and segfaulted rather than reporting it.
+`legacy/probes/rest/` had the same defect and segfaulted rather than reporting it.
 Both now load through `C_GetFunctionList` and enumerate slots with
 `C_GetSlotList`. That is a precondition for measuring anything through
 p11-kit, and it was found by asking the question, not by a test.
@@ -210,7 +211,7 @@ p11-kit and accepted it locally. `C_Login` derived the key over
 also refuses any PIN not followed by a zero byte. Locally our own callers
 passed `getenv()` pointers, terminated by accident. In the service this
 document describes, it is a remote crash on attacker-chosen input. Fixed, with
-`tests/test_pin_length.c`. Nothing in the design changed — but the design was
+`legacy/tests/test_pin_length.c`. Nothing in the design changed — but the design was
 resting on a login path that no non-local client could have used.
 
 ### 3. mTLS client certificates, not bearer tokens
@@ -223,7 +224,7 @@ travel. Coherent for a project that is a PKI.
 
 ## What the measurements changed
 
-Six probes, `probes/rest/`, measured on 2 cores with OpenSSL 3.5.6. The
+Six probes, `legacy/probes/rest/`, measured on 2 cores with OpenSSL 3.5.6. The
 numbers and the programs are in that directory's README; three findings changed
 a decision, and the sixth probe is the p11-kit measurement in §2b.
 
@@ -283,7 +284,7 @@ A shared-session run scored 350 sig/s — better than the pool. That number is
 worthless: it measured a configuration that errors. It is recorded because it
 was nearly reported as a result.
 
-`probes/rest/05_session_race.c` becomes a real test when the service exists.
+`legacy/probes/rest/05_session_race.c` becomes a real test when the service exists.
 
 ### Scaling — and the conclusion that was wrong
 
@@ -295,7 +296,7 @@ This section used to read:
 
 It is not CPU-bound. That plateau was the audit log.
 
-Every probe in `probes/rest/` runs against a module whose `C_Initialize` opens
+Every probe in `legacy/probes/rest/` runs against a module whose `C_Initialize` opens
 the log, and `C_Sign` writes a line — 25 signatures, 25 `sign` events, counted.
 So every number in this document already included a durable write, and none of
 them said so. Re-run with `FHSM_AUDIT_LOG=/dev/null`, which formats the line
@@ -313,7 +314,7 @@ cryptography scales *past* core count on this host and reaches five times the
 throughput. A single warm signature is 4.0–4.3 ms with the log and 0.9–1.4 ms
 without it, so **the durable write is about 70 % of a request** and the
 composite signature costs roughly 1 ms, not the 3.3–4.3 ms recorded in
-`probes/rest/README.md`.
+`legacy/probes/rest/README.md`.
 
 **What follows for the design.** "Size the pool to cores" was reasoning from a
 CPU-bound premise that does not hold.
@@ -342,7 +343,7 @@ underneath; the ratio is the finding.
 
 ### What a held session costs, and what runs out first
 
-Measured with `tests/bench_session_mem`, which loads the shipped `.so` through
+Measured with `tests/abi/bench_session_mem`, which loads the shipped `.so` through
 `dlopen` and reads `/proc/self/statm` rather than the allocator — the state in
 question is not on the heap and `mallinfo` cannot see it.
 
@@ -384,7 +385,7 @@ which is §2b's isolation argument arriving from the other direction.
 It is a compile-time constant. Raising it is the obvious move for a service and
 was, until this measurement, unsafe: see the CHANGELOG entry for the four
 bounds that had to agree and did not. It is now one constant, checked by
-`_Static_assert`, and `tests/test_session_cap.c` asserts that the last handle
+`_Static_assert`, and `tests/abi/test_session_cap.c` asserts that the last handle
 the module is willing to issue can log in and work — the property no assertion
 about array sizes can express.
 
@@ -395,7 +396,7 @@ Cost of the cap, if raised: ~24 KiB of reserved `.bss` per session. 128 costs
 
 ### What a process-per-client server costs
 
-Measured with `tests/bench_fork_client`, on two cores. Before any of it could
+Measured with `tests/abi/bench_fork_client`, on two cores. Before any of it could
 be measured, a defect had to be fixed: **a child of an initialised parent could
 not call `C_Initialize` at all** — it inherited the parent's `INITIALIZED`
 state and `INITIALIZED -> INITIALIZING` is rightly not a legal transition, so
@@ -485,8 +486,9 @@ Refusals are the part of an API that ages well, so they are decided here.
   moment they moved; 404 is what a route that is not on this socket is.
 
   The code both listeners reach is one implementation, in
-  `src/fhsm_revocation.c`: the revocation database, the CertID matching and
-  the response assembly, shared with `fhsm-ca` rather than mirrored. Two
+  `modernized/pqHSM/pki/src/revocation.rs` (in C, `legacy/src/fhsm_revocation.c`):
+  the revocation database, the CertID matching and
+  the response assembly, shared with `pqhsm-ca` rather than mirrored. Two
   copies would agree on the day they were written, and the one that drifted
   would answer `good` for a certificate the CA revoked.
 
@@ -527,7 +529,7 @@ audit write rather than after, and a refused identity produces a handful of
 lines rather than one per request. It also says every throughput figure below
 was taken with the log absent and is optimistic by roughly a factor of two. And "survive
 restart the way the token's does" was itself a defect — see
-`tests/test_throttle_reboot.c`. Persist the count, derive the delay.
+`legacy/tests/test_throttle_reboot.c`. Persist the count, derive the delay.
 
 ~~**Where the token PIN comes from** for the daemon.~~ **Decided** —
 `docs/DAEMON_PIN.md`. A machine-generated PIN (32 DRBG bytes, base64, 44
@@ -587,6 +589,6 @@ TSAN is clean under the same load once the buffer is automatic.
 
 ## See also
 
-* `probes/rest/README.md` — the programs, the numbers, and how to rerun them.
+* `legacy/probes/rest/README.md` — the programs, the numbers, and how to rerun them.
 * `docs/ROADMAP.md` — #111-prep, and the audit log's one uncloseable gap.
 * `docs/AGD_OPE.md` §4.3–4.4 — the audit log and its chaining key.

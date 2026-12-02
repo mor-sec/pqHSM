@@ -2152,3 +2152,65 @@ Left for later: the release key (`release.yml` imports upstream's `afchine-pubke
 | L2 | `release.yml` ships unsigned tarballs when the GPG secret is missing, anchors only the module, ships the nist build's refusing service | Open: release policy, with the key |
 | L3 | `runuser` keeps the container's `HOME` | Not changed: nothing under test writes there (the local runs had an unwritable `HOME` too) |
 | L4 | `Dockerfile.test`'s header is stale and its base unpinned | Open |
+
+### Slice 5f: the docs (2026-12-03)
+
+Decisions first (user): scope, 2026-12-02, "Operator docs now, mark evaluation (Recommended)": the operator and developer docs rewritten for the Rust build, the FIPS and Common Criteria documents marked as describing the C until they are rewritten, the blog and the records left as history. The security contact, 2026-12-02, "GitHub private reporting (Recommended)": private vulnerability reporting enabled on `mor-sec/pqHSM`, and upstream's address and GPG key gone from `SECURITY.md` and `CONTRIBUTING.md`. `docs/index.md`, 2026-12-03, "Rewrite for pqHSM".
+
+| Where | What |
+|---|---|
+| README twins | The build (prerequisites on Debian 13, `make` targets, `make -C legacy` for developers only), the 105 mechanisms (92 approved; of the 13 others, 9 run only in `PROFILE=all-mechanisms` and 4 in no build), the build profile as the only mode switch, the evaluation rows marked as describing the C |
+| `docs/DEPLOYING_THE_SERVICE.md` | The installed paths and unit, the OpenSSL FIPS provider's real steps, the policy directory's mode, a system-wide all-mechanisms module, check 2 rewritten (below), the audit check as the `freehsm` user |
+| The tool manuals (`FHSM_{TOKEN,CSR,CA,SIGN,CRYPT,GUI}.md`) | The `pqhsm-*` names and old-name links, and how to run them on an installed host: full path, `--module /opt/freehsm/lib/libpqhsm.so`, as `freehsm`; keys a nist-approved-only build makes (`--alg ecdsa-p384`) |
+| `ARCHITECTURE`, `REPRODUCIBLE_BUILD` (twins), `TOKEN_STORE_FORMAT`, `RNG`, `DAEMON_PIN`, `P11_KIT_REMOTING`, `AUDIT_DURABILITY`, `THIRD_PARTY_CONSUMERS`, `REST_API_DESIGN`, `RATE_LIMIT`, `DEPENDENCIES`, `PKCS11_CHECK_CAMPAIGN`, `tests/wycheproof/README`, `contrib/p11-kit/README`, `CONTRIBUTING`, `SECURITY`, `DOC_INDEX` | The Rust build, crates and paths. The outsider's reproducible build under rootless podman (`--userns=keep-id:uid=2000,gid=2000`), checked to give the CI's digest |
+| Marked `<!-- pqhsm-doc: describes-c -->`, with a visible note | `AGD_OPE`, `AGD_PRE`, `ALC_CMC`, `ATE_FUN`, `AVA_VAN`, `EAL4_PLUS`, `FIPS_140_3` (and their `.fr`), `FIPS_140_3_SECURITY_TARGET`, `SIDE_CHANNEL`, `CST_LAB_SUBMISSION_CHECKLIST` |
+| Marked `<!-- pqhsm-doc: record -->`, with a visible note | `ROADMAP`, `REBRAND_CHECKLIST`, `PKCS11_CHECK_FINDINGS`, `OPENSSF_BEST_PRACTICES`, `POST_QUANTUM`, `COMPOSITE_SIGS_GAP`, and four plans |
+| `docs/index.md`, `_config.yml` | pqHSM's landing page; FreeHSM's blog listed as history. Pages is off |
+| `scripts/doc_audit.py` | Knows the `pqhsm-*` tools; skips a marked file only if it is on the `MARKED` list; a name found only under `legacy/` no longer makes a citation current. Runs in the CI lint job |
+| `scripts/gen_p11_thunks.py` | The FIPS column's text (which 4 mechanisms no build handles); `MECHANISMS.md` regenerated |
+| `Makefile` | The installed `freehsm.conf` drops `mode`; install warns when an old conf sets it, and when a nist-approved-only install leaves an all-mechanisms service behind; installs `DEPLOYING_THE_SERVICE.md` with the service, which the unit's `Documentation=` names. Uninstall shreds everything under the state directories and removes the unit's drop-ins |
+| `crypto/src/conf.rs` | Comment only: `mode` is not read |
+
+Found while verifying:
+
+| Finding | Resolution |
+|---|---|
+| Check 2 in the deployment guide expected 400 for a client-sent subject header. nginx's `proxy_set_header` replaces the header, so a correct proxy served the request (200), and 400 only meant a proxy that adds | The client claims another subject that owns another key: 403 with a correct proxy, 200 with one that does not set the header, 400 with one that adds |
+| The outsider's build under rootless podman could not write `out-dist` | `--userns=keep-id:uid=2000,gid=2000`; docker: `chmod a+w out-dist` |
+| `pqhsm-token migrate-zero-dek` (DIV-010) is the token crate's `tool` binary, which `make` neither builds nor installs; the installed `pqhsm-token` is the provisioning tool | `TOKEN_STORE_FORMAT.md` says how to build it, back up the store and run it as `freehsm` (checked: it builds and prints its usage). The two binaries sharing a name is open |
+| The RNG doc said SHA-256 conditions the pool; it is SHA2-384 | Corrected |
+| `THIRD_PARTY_CONSUMERS` gave the C's PKCS#11 URI | DIV-084's `model` and `manufacturer` beside it |
+| doc_audit counted a name present only in `legacy/`, so live citations of C files passed | Their `legacy/` paths; four C-era analyses marked as records; the French README's C to-do list removed (the English had none) |
+
+Evidence (`pqHSM-runs/5e`, batch7, `localhost/pqhsm-build:5e`): `check_doc_twins` 10 pairs, no difference; `doc_audit --build out/stage` no option and no path missing (`pqhsm-audit` not staged by `make test-tools`, so its flags are not checked); the lint job with the new step, and the all-mechanisms build job (`install_check.sh`: conf, docs, unit, uninstall leaving nothing) pass; actionlint 1.7.7 on `ci.yml` clean. An install sequence in the image: all-mechanisms then nist-approved-only over it with `mode = fips` added to the conf prints both warnings; uninstall removes the state directory, the drop-in directory and the service.
+
+Open: the release key (5e L2); the module's error messages cite `AGD_PRE` and `AGD_OPE` sections, which describe the C (`DOC_INDEX` says so); `systemd-creds` usage in `DAEMON_PIN` is not run here; ci.yml's coverage matrix still varies `FHSM_MODE`, which nothing reads; the two `pqhsm-token` binaries; the tools' default `--module ./libfreehsm.so`; the full REUSE annotation.
+
+### Slice 5f review (architecture-critic, 2026-12-03)
+
+| # | Finding | Resolution |
+|---|---|---|
+| H1 | Deployment check 2's expectation was backwards | Rewritten (above) |
+| H2 | The manuals' examples, run as written on an installed host, use a tool not on `PATH`, the wrong module, and as root leave root-owned files in the token directory that the service cannot open | A paragraph in each manual: full path, `--module`, `sudo -u freehsm` |
+| H3 | The documented zero-DEK recovery command is not installed | Build and run steps |
+| M1 | "Then `openssl fipsinstall`" was not enough to load the provider | The steps from `ci_install_openssl_fips.sh` |
+| M2 | Error messages cite the marked AGD documents | `DOC_INDEX` flags them; open |
+| M3 | The README's prerequisites were the C's (`/usr/local/ssl`) | Debian 13 packages |
+| M4 | An old conf keeps `mode` silently | Install warns |
+| M5 | A nist install over an all-mechanisms one leaves the service | Install warns; the guide says the module is system-wide |
+| M6 | doc_audit: any marker skipped any file; `legacy/` names counted; patterns too broad; `pqhsm-audit` unknown; not in CI | `MARKED` list, `legacy/` excluded, patterns narrowed, `pqhsm-audit` added, lint step |
+| M7 | Build prerequisites incomplete | build-essential, binutils, python3 |
+| M8 | `systemd-creds` usage untested | Open |
+| M9 | The walkthroughs' default composite key is refused by the default build | `--alg ecdsa-p384` |
+| M10 | `OPENSSF_BEST_PRACTICES` mixed upstream's entry with pqHSM's claims | Restored and marked as a record |
+| L1 | SHA-256 for SHA2-384 | Corrected |
+| L2 | `make -C legacy` mentions | Developers only, and the two probes said to be standalone |
+| L3 | "13 only in all-mechanisms" | 9 and 4, in the READMEs and the generator |
+| L4 | Uninstall missed `tokens/audit.key`, the logs and the drop-ins | Fixed, checked |
+| L5 | `make install` resets `/etc/freehsm`'s mode | Said in the guide |
+| L6 | The GUI doc lacked `0x80000009` | Added |
+| L7 | Three records had no visible note | Added |
+| L8 | README rows cite marked documents | Annotated |
+| L9 | The coverage matrix's `FHSM_MODE` is a no-op | Open |
+| L10 | `gen_p11_thunks` writes a C tree under `--root` | `CONTRIBUTING` says to use a scratch root |
+| Nits | Verify the unit after install; `pqhsm-audit`'s path and user; `DAEMON_PIN` wording; `digest.txt`'s contents; the `conf.rs` comment | Done |

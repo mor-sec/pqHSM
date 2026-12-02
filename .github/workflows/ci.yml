@@ -67,6 +67,9 @@ jobs:
       - name: Bilingual documents agree
         working-directory: .
         run: python3 scripts/check_doc_twins.py
+      - name: Documents cite only paths that exist
+        working-directory: .
+        run: python3 scripts/doc_audit.py
       - name: LICENSE and NOTICE present
         working-directory: .
         run: |

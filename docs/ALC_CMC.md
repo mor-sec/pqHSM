@@ -1,5 +1,8 @@
 # FreeHSM C --- Configuration Management Documentation (CC EAL4+ ALC_CMC.4)
 
+<!-- pqhsm-doc: describes-c -->
+> **This document describes the C module.** It was written for FreeHSM's C, which pqHSM has replaced with a Rust rewrite (the C is kept in legacy/ as the test oracle). Its procedures, file names and worked examples are the C's; it is to be rewritten for the Rust in a later phase. The current build and installation are in README.md.
+
 **TOE :** FreeHSM Cryptographic Module (the version you built ; `v1.0.0-FIPS`
 in earlier drafts was a placeholder and never existed as a release)
 **CC class :** ALC (Life-cycle Support) — components ALC_CMC.4 (production support, acceptance procedures, automation), ALC_CMS.4 (problem tracking CM coverage), ALC_DEL.1 (delivery procedures), ALC_FLR.2 (flaw remediation), ALC_LCD.1 (developer-defined life-cycle model), ALC_TAT.1 (well-defined development tools)

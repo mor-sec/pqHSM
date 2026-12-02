@@ -1,5 +1,8 @@
 # FreeHSM C --- FIPS 140-3 Security Target (Draft v0.10)
 
+<!-- pqhsm-doc: describes-c -->
+> **This document describes the C module.** It was written for FreeHSM's C, which pqHSM has replaced with a Rust rewrite (the C is kept in legacy/ as the test oracle). Its procedures, file names and worked examples are the C's; it is to be rewritten for the Rust in a later phase. The current build and installation are in README.md.
+
 <!-- doc-audit: allow tests/test_smoke.tampered -- historical record of the
      v1.2.1 killer test; the artefact is now tests/test_integrity.tampered.
      See the note immediately below. -->

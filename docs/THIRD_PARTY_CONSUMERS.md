@@ -28,12 +28,16 @@ the `EC_POINT`, the `EC_PARAMS` OID, and built correct RFC 7512 URIs:
     pkcs11:model=FreeHSM-C-v1;manufacturer=Simorgh%20Labs;serial=FHSM-...;
     token=freehsm;object=ec-plain;type=private
 
+That run was against the C module. The Rust one reports `model=pqHSM-v1` and
+`manufacturer=pqHSM` (DIV-084), so URIs written for the C stop matching on
+those two attributes.
+
 It also printed two warnings, and they were ours:
 
     C_GetAttributeValue(SIGN_RECOVER)   failed: CKR_ATTRIBUTE_TYPE_INVALID
     C_GetAttributeValue(VERIFY_RECOVER) failed: CKR_ATTRIBUTE_TYPE_INVALID
 
-`src/fhsm_pkcs11.c` wired seven usage attributes — `CKA_ENCRYPT`, `DECRYPT`,
+`legacy/src/fhsm_pkcs11.c` wired seven usage attributes — `CKA_ENCRYPT`, `DECRYPT`,
 `SIGN`, `VERIFY`, `WRAP`, `UNWRAP`, `DERIVE` — and not `CKA_SIGN_RECOVER`
 (0x109) or `CKA_VERIFY_RECOVER` (0x10B). PKCS#11 defines both for every key
 object. This module implements neither recover operation and never will, but
@@ -75,26 +79,28 @@ composite key in place alongside it, which decided nothing.
 
 ## What this does not say
 
-`pkcs11-tool` generated an ordinary EC key here. No tool in this repository
-does — `fhsm-csr keygen` makes composite pairs, so every token these tools
-build contains an object `pkcs11-provider` will refuse. In practice that means
-an OpenSSL application can use a FreeHSM token today only if the token was
-provisioned by something else.
+`pkcs11-tool` generated an ordinary EC key here. When this was measured no
+tool in this repository did — `fhsm-csr keygen` made composite pairs only, so
+every token these tools built contained an object `pkcs11-provider` refuses.
+`pqhsm-csr keygen --alg` now makes ordinary keys too (`ecdsa-p256` and the
+others its usage lists); `composite` is still the default, and a token holding
+one is still a token `pkcs11-provider` will not enumerate.
 
 Signing through either consumer was not attempted. Enumeration is not use.
 
 ## To reproduce
 
     # third consumer, and the attribute warnings that are now fixed
-    pkcs11-tool --module ./libfreehsm.so --login --pin userpin1234 \
+    pkcs11-tool --module /opt/freehsm/lib/libpqhsm.so --login --pin userpin1234 \
                 --keypairgen --key-type EC:prime256v1 --label ec-plain
 
     # second consumer, on a token with no composite object
+    export PKCS11_PROVIDER_MODULE=/opt/freehsm/lib/libpqhsm.so
     openssl storeutl -provider pkcs11 -provider default -text \
         "pkcs11:?pin-value=userpin1234"
 
-Both need `FHSM_TOKENS_DIR` and, on an unsigned build,
-`FHSM_INTEGRITY_ALLOW_UNSIGNED=1` — in the environment of *every* command, not
+Both need `PQHSM_TOKENS_DIR` (or its old name, `FHSM_TOKENS_DIR`) and, on an
+unsigned `dev-bypass` build, `PQHSM_INTEGRITY_ALLOW_UNSIGNED=1` — in the environment of *every* command, not
 just the one that creates the token. Setting it on only one of two lines is how
 the first attempt produced `Module initialization failed`, which was the
 integrity check doing its job.

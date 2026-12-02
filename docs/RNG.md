@@ -1,6 +1,6 @@
-# FreeHSM C --- Hardened DRBG (v1.1.0)
+# pqHSM --- Hardened DRBG (v1.1.0)
 
-This document describes the random-number-generation pipeline used by FreeHSM C, the NIST SP 800-90B health tests applied to every output, and the operational guidance for monitoring the DRBG in production.
+This document describes the random-number-generation pipeline used by pqHSM (`modernized/pqHSM/crypto/src/drbg.rs`, its sources in `modernized/pqHSM/crypto/src/ffi/entropy.rs`), the NIST SP 800-90B health tests applied to every output, and the operational guidance for monitoring the DRBG in production.
 
 ---
 
@@ -22,7 +22,7 @@ This document describes the random-number-generation pipeline used by FreeHSM C,
                   caller's buffer
 ```
 
-The four entropy sources are aggregated, conditioned by SHA-256, then injected via `RAND_add` into OpenSSL's FIPS-validated CTR_DRBG-AES-256. The DRBG output passes through three NIST SP 800-90B health tests on the way back to the caller.
+The four entropy sources each fill their share of a 512-byte pool (256, 128, 120 and 8 bytes, DIV-043 in `analysis/pqHSM/DIVERGENCES.md`; in the C, getrandom filled all of it), are aggregated, conditioned by SHA2-384, then injected via `RAND_add` into OpenSSL's FIPS-validated CTR_DRBG-AES-256. The DRBG output passes through three NIST SP 800-90B health tests on the way back to the caller.
 
 ---
 
@@ -63,9 +63,9 @@ NIST SP 800-90B §4.4.2. Detects statistical drift (e.g. a slow-failing entropy 
 |---|---|
 | α | 2^-40 |
 | W (window size, samples) | 512 |
-| Cutoff C | 51 occurrences of any single byte value in 512 |
+| Cutoff C | 19 occurrences of the window's first byte value in 512 |
 
-For 8-bit samples and α=2^-40, the cutoff is computed from the inverse binomial CDF (table in NIST SP 800-90B Appendix C).
+For 8-bit samples and α=2^-40, the cutoff is computed from the inverse binomial CDF: C = 1 + CRITBINOM(512, 2^-8, 1 − 2^-40) = 19 (SP 800-90B §4.4.2). The C used 51, which matches nothing in SP 800-90B (DIV-032).
 
 ### 3.3 Continuous RNG Test (CRNGT)
 
@@ -74,8 +74,8 @@ NIST SP 800-90B §4.4.3. The simplest catastrophic-failure detector : the DRBG s
 | Parameter | Value |
 |---|---|
 | Block size | 16 bytes (128 bits) |
-| Compared on | every fhsm_rng_bytes call ≥ 16 bytes |
-| False-positive rate | 2^-128 per call (effectively zero) |
+| Compared on | every full 16-byte block of output, with the one before it, across call boundaries (DIV-037; the C compared only the first block of each chunk) |
+| False-positive rate | 2^-128 per block (effectively zero) |
 
 ---
 
@@ -84,9 +84,9 @@ NIST SP 800-90B §4.4.3. The simplest catastrophic-failure detector : the DRBG s
 | Trigger | Threshold |
 |---|---|
 | Bytes emitted since last reseed | 1 MiB |
-| Wall-clock since last reseed | 3600 s (1 h) |
+| Time since last reseed, on `CLOCK_BOOTTIME` (DIV-036; the C read the wall clock, which can be set back) | 3600 s (1 h) |
 
-Either trigger fires a reseed. NIST SP 800-90A §10.2.1.5 allows up to 2^48 generate calls between reseeds for CTR_DRBG-AES, so our policy is conservative by 40 orders of magnitude. The cost is ~50 µs per reseed (one SHA-256 + 4 syscalls).
+Either trigger fires a reseed; a reseed that fails latches ERROR (DIV-033). NIST SP 800-90A §10.2.1.5 allows up to 2^48 generate calls between reseeds for CTR_DRBG-AES, so our policy is conservative by 40 orders of magnitude. The cost is ~50 µs per reseed (one SHA2-384 + 4 syscalls).
 
 A reseed can also be forced manually by calling `fhsm_drbg_reseed()`. This is useful :
 - After `fork(2)` (the child must reseed to avoid output collision)
@@ -126,10 +126,10 @@ Recommended monitoring :
 
 ## 7. CAVP coverage
 
-The DRBG itself is the FIPS-validated OpenSSL CTR_DRBG-AES-256 (cert #4282). FreeHSM C inherits CAVP coverage from that certificate. The hardening layer (RCT, APT, CRNGT, conditioning) is implementation-specific and does not require its own CAVP run, but should be exercised at the SubGT (Sub-Granular Testing) level during the CST lab review.
+The DRBG itself is the FIPS-validated OpenSSL CTR_DRBG-AES-256 (cert #4282). pqHSM inherits CAVP coverage from that certificate. The hardening layer (RCT, APT, CRNGT, conditioning) is implementation-specific and does not require its own CAVP run, but should be exercised at the SubGT (Sub-Granular Testing) level during the CST lab review.
 
 The lab will additionally request :
-- Source code review of `src/fhsm_drbg.c`
+- Source code review of `modernized/pqHSM/crypto/src/drbg.rs` and `modernized/pqHSM/crypto/src/ffi/entropy.rs`
 - A demonstration that RCT and APT fire when fed an artificially-biased stream
 - A test that `fhsm_drbg_reseed` correctly produces independent output streams
 

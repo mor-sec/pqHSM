@@ -2,15 +2,17 @@
 SPDX-License-Identifier: Apache-2.0
 SPDX-FileCopyrightText: 2026 Simorgh Labs
 -->
-# What FreeHSM depends on
+# What pqHSM depends on
 
 Written because `docs/OPENSSF_BEST_PRACTICES.md` cited this file for the
 `external_dependencies` criterion while it did not exist — and cited `liboqs`,
 which the module does not use.
 
 Every line below is derived from the build rather than remembered: the linked
-libraries from the `Makefile`, the packages from `Dockerfile.build` and
-`Dockerfile.test`, the run-time helpers from the source that spawns them.
+libraries from the module's ABI report (`modernized/pqHSM/testdata/abi/libpqhsm.txt`,
+which CI checks), the crates from `modernized/pqHSM/Cargo.lock`, the packages
+from `Dockerfile.build` and `Dockerfile.test`, the run-time helpers from the
+source that spawns them.
 
 ---
 
@@ -19,10 +21,15 @@ libraries from the `Makefile`, the packages from `Dockerfile.build` and
 | Library | Why | Minimum |
 |---|---|---|
 | `libcrypto` (OpenSSL) | every primitive: AES, SHA-2/3, HMAC, RSA, ECDSA, Ed25519, **and ML-DSA, ML-KEM, SLH-DSA** | **3.5** |
-| `libdl` | `dlopen` in the module loader test and the integrity self-check | libc |
-| `libpthread` | the session locks, the audit barrier, and the service's workers | libc |
+| `libc` | the locks, `mlock`, `getrandom`, the file I/O | Debian 13's |
 
-That is the whole list: `-lcrypto -ldl -lpthread`.
+That is the whole list: the module's `NEEDED` entries are `libcrypto.so.3` and
+`libc.so.6` (and the dynamic loader).
+
+Compiled in from crates.io, pinned by `Cargo.lock` (every build passes
+`--locked`) and checked by `cargo deny` (`modernized/pqHSM/deny.toml`): the
+module takes `openssl-sys` (its bindings to libcrypto), `libc` and `zeroize`;
+the tools add the `openssl` crate and its own dependencies.
 
 **OpenSSL 3.5 is not negotiable.** The post-quantum algorithms come from its
 default provider — there is no `liboqs` and no `oqsprovider` in the build.
@@ -42,8 +49,8 @@ not a dependency of this project, and nothing here links them.
 
 | Program | When | Package |
 |---|---|---|
-| `tpm2` (tpm2-tools) | only if the token's data-encryption key is sealed to a TPM. The module forks and execs the CLI rather than linking a TSS — see the note at the top of `src/fhsm_tpm.c` | `tpm2-tools` |
-| `systemd` ≥ 250 | only for `fhsm-service` with the recommended PIN path: `LoadCredentialEncrypted=` arrived in v250 | `systemd` |
+| `tpm2` (tpm2-tools) | only if the token's data-encryption key is sealed to a TPM. The module forks and execs the CLI rather than linking a TSS — see `modernized/pqHSM/token/src/tpm.rs` | `tpm2-tools` |
+| `systemd` ≥ 250 | only for `pqhsm-service` with the recommended PIN path: `LoadCredentialEncrypted=` arrived in v250 | `systemd` |
 
 Both are optional and both fail visibly rather than silently. A broken TPM
 reports a device fault and does **not** lock the token (#109). An older systemd
@@ -55,12 +62,17 @@ version.
 
 ## Needed to build
 
-From `Dockerfile.build`: `build-essential`, `pkg-config`, `libssl-dev`
-(3.5 headers), `python3` for the mechanism generator, `git`, `ca-certificates`.
+From `Dockerfile.build`: Rust 1.99 (the image pins 1.99.1, the standalone
+archive checked against its SHA-256), `make`, `build-essential` (the linker,
+and the C ABI tests), `pkg-config`, `libssl-dev` (3.5 headers), `python3` for
+the mechanism generator's check, `git`, `ca-certificates`. A signed module
+loads the OpenSSL FIPS provider at `C_Initialize` and fails without it: on
+Debian, `openssl-provider-fips` and `openssl fipsinstall`
+(`scripts/ci_install_openssl_fips.sh`).
 
 `cmake` and `ninja-build` are there to build OpenSSL 3.5 from source where the
-distribution does not ship it, not for FreeHSM itself, whose build is a
-`Makefile`.
+distribution does not ship it, not for pqHSM itself, whose build is Cargo,
+driven by the top-level `Makefile`.
 
 ## Needed to test
 
@@ -74,10 +86,10 @@ the test drivers and the `pkcs11-check` campaign.
 
 * **No liboqs, no oqsprovider.** See above.
 * **No TLS library beyond libcrypto.** The module exposes no network interface;
-  `fhsm-service` listens on a UNIX socket and a reverse proxy terminates TLS.
+  `pqhsm-service` listens on a UNIX socket and a reverse proxy terminates TLS.
 * **No JSON parser.** The audit log is written by hand and the service's
   `/sign` takes a raw body — a signature is bytes, and a decoder is a thing to
   get wrong.
-* **No package manager for C dependencies.** Everything above is an `apt`
-  package or is pinned in a Dockerfile, which is what
+* **No dependency fetched unpinned.** Everything above is an `apt` package,
+  is pinned in a Dockerfile, or is a crate pinned by `Cargo.lock`, which is what
   `docs/REPRODUCIBLE_BUILD.md` needs to be true.

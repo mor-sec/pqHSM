@@ -5,6 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # `CKM_HYBRID_ED25519_ML_DSA_65` is not Composite ML-DSA
 
+<!-- pqhsm-doc: record -->
+> **A record.** FreeHSM's analysis of its C module, kept as it was; the paths it names are the C's, now under `legacy/`.
+
 **Established 2026-08-03, while scoping #112.**
 **Reference read: `draft-ietf-lamps-pq-composite-sigs-19`, 21 April 2026, IESG state RFC Editor Queue.**
 

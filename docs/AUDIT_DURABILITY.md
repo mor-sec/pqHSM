@@ -38,7 +38,7 @@ must not reach a client before the record of it is durable.**
 
 ### Changing the syscall buys nothing
 
-Per 302-byte append, 300 appends, on the same host as `probes/rest/`:
+Per 302-byte append, 300 appends, on the same host as `legacy/probes/rest/`:
 
 | | |
 |---|---|
@@ -57,7 +57,7 @@ used to request it. **There is no cheaper syscall.**
 ### And almost none of it is ours
 
 The table above reads as though it were about the audit log. It is not.
-`tests/bench_fsync_floor` does one 300-byte append and one `fdatasync` with no
+`legacy/tests/bench_fsync_floor` does one 300-byte append and one `fdatasync` with no
 FreeHSM code in the loop at all, on the same filesystem:
 
 ```
@@ -160,7 +160,7 @@ the barrier rather than after. Get that wrong and two lines claim the same
 predecessor: every event still returns `OK`, the log still looks well-formed,
 and only the verifier disagrees.
 
-`tests/test_audit_concurrent.c`, eight threads × forty events. It asserts that
+`legacy/tests/test_audit_concurrent.c`, eight threads × forty events. It asserts that
 every event succeeded, that the barriers were shared (79 for 320, so the
 sharing is observable rather than assumed), that the **chain verifies over the
 whole file**, and that no line was lost. Two mutations, each caught by the
@@ -192,7 +192,7 @@ return; this was the third and the only one that did not — the same shape as
 Fixed: a failed `fsync` reports failure and latches ERROR, exactly as a failed
 write does.
 
-`tests/test_audit_fsync.c` stages it portably. `fsync` on a pipe returns
+`legacy/tests/test_audit_fsync.c` stages it portably. `fsync` on a pipe returns
 EINVAL while `write` to it succeeds, so the log is pointed at a FIFO with a
 reader draining it: every write lands, every barrier fails, and nothing in the
 audit code knows it is not a file. Four assertions; two fail with the check
@@ -242,7 +242,7 @@ undetectable — a gap already recorded. With per-file logs, deleting a whole
 file would remove a process's entire history while every remaining chain still
 verified. That would be a *new* way to erase history, and a worse one.
 
-Sequence numbers make it a hole between 6 and 8, which `freehsm-audit verify
+Sequence numbers make it a hole between 6 and 8, which `pqhsm-audit verify
 <directory>` reports and exits non-zero for. Deleting the highest-numbered
 files leaves no hole — the same end-of-log truncation a single file already
 permits. **The scheme reproduces the existing limit rather than adding one**,
@@ -267,7 +267,7 @@ resume. It is a stream, not a log, and the operator asked for it by naming one.
 
 `fhsm_audit_current_path()` reports the file actually opened, because the caller
 passed a base and should not have to reconstruct the naming rule.
-`tests/test_audit_multiproc.c` asserts the three properties that matter: every
+`legacy/tests/test_audit_multiproc.c` asserts the three properties that matter: every
 file verifies alone, the numbering is contiguous, no line was lost. It fails on
 the first of those against the old single-file behaviour.
 
@@ -278,7 +278,7 @@ the first of those against the old single-file behaviour.
 **Whether the audit log should be optional at all.** The cost measured here is
 real — a durable line costs more than the signature it records — and an
 operator whose threat model does not include "who asked for this" is paying for
-nothing. `FHSM_AUDIT_MANDATORY` already exists in `include/fhsm_common.h` as a
+nothing. `FHSM_AUDIT_MANDATORY` already exists in `legacy/include/fhsm_common.h` as a
 constant set to 1, referenced in three comments and **enforced nowhere**;
 `docs/ROADMAP.md` calls it "a constant a comment describes as aspirational".
 
@@ -290,6 +290,11 @@ Making the switch real is a separate task, and its shape is already decided:
 **optional, and explicit.** Off must be loud — announced at start-up, visible
 in the token's flags, and never the accidental result of a path. The default
 stays on for `nist-approved-only`; whether `all-mechanisms` differs is an open question.
+
+**Since built:** the build decides, `make AUDIT=mandatory` (the default, for both
+profiles) or `make AUDIT=optional`. Only an optional build honours `PQHSM_AUDIT=off`
+(old name `FHSM_AUDIT`), and it says so at start-up; a mandatory one refuses it:
+`C_Initialize` fails.
 
 ---
 
@@ -308,7 +313,7 @@ disk but no barrier at all. `mktemp -d` had landed in `/tmp`, which is `tmpfs`
 by default on current Debian, so `fdatasync` returned without making anything
 durable. The bench now names the filesystem it measured and refuses to let such
 a number stand; see `docs/AGD_OPE.md` §4.2b, because an operator can do the same
-thing to a real deployment by pointing `FHSM_AUDIT_LOG` at the wrong place, and
+thing to a real deployment by pointing `PQHSM_AUDIT_LOG` at the wrong place, and
 nothing would report it.
 
 **Still not measured: storage a deployment would actually use.** Both hosts are
@@ -323,11 +328,13 @@ ever did, and no flash device needs two milliseconds to answer a flush — that
 is the latency of rotating media or of a disk reached over a network. So the
 figures in this document are almost certainly pessimistic for the storage an
 authority would buy, and by a margin large enough to change what the log looks
-like it costs. How large is not something to guess at here; it is a command:
+like it costs. How large is not something to guess at here; it is a command
+(a standalone C program kept under `legacy/`, built alone: it contains none of
+the module's code):
 
 ```bash
-make tests/bench_fsync_floor
-./tests/bench_fsync_floor /var/lib/freehsm      # where the log will live
+make -C legacy tests/bench_fsync_floor
+legacy/tests/bench_fsync_floor /var/lib/freehsm      # where the log will live
 ```
 
 It names the filesystem it measured, prints the distribution, and **exits
@@ -349,9 +356,9 @@ performance question rather than a design one.
 * `docs/RATE_LIMIT.md` — where this was left open, and why it stopped being a
   tuning question.
 * `docs/REST_API_DESIGN.md` §Scaling — the plateau this explains.
-* `tests/bench_audit_rate.c` — the per-line cost, module included.
-* `tests/bench_fsync_floor.c` — the same cost with none of our code in the
+* `legacy/tests/bench_audit_rate.c` — the per-line cost, module included.
+* `legacy/tests/bench_fsync_floor.c` — the same cost with none of our code in the
   loop, which is what most of it turns out to be. Run it on the storage the
   log will live on before believing any absolute on this page.
-* `probes/rest/README.md` — the last section, on what the log does to every
+* `legacy/probes/rest/README.md` — the last section, on what the log does to every
   number in that file.

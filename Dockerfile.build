@@ -141,7 +141,8 @@ VOLUME ["/src", "/out"]
 # Builds in a copy (the source is mounted read-only and must not be written by
 # the build that measures it), without the host's target directories, and
 # hashes the signed outputs: signing is deterministic, so they are as
-# reproducible as the unsigned ones. CI's reproducibility job runs this twice.
+# reproducible as the unsigned ones. CI's reproducibility job compares a
+# rebuild with the build job's outputs instead (the same make).
 ENTRYPOINT ["/bin/bash", "-c", \
     "mkdir -p /home/freehsm/build && cd /src && \
      tar --exclude='./modernized/pqHSM/target*' --exclude=./out --exclude=./.git -cf - . | tar -C /home/freehsm/build -xf - && \

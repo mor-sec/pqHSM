@@ -1,7 +1,9 @@
 # Token Store On-Disk Format (`slotN.tok`)
 
-*Roadmap item #108. Documents the format as implemented in `src/fhsm_token.c`
-(v1.4.0 line). CC class: ADV_TDS.3 / ADV_FSP.4 supporting evidence.*
+*Roadmap item #108. Documents the format as implemented in
+`modernized/pqHSM/token/src/` (`header.rs`, `store.rs`, `token.rs`), which
+keeps the format of the C it replaced (`legacy/src/fhsm_token.c`, v1.4.0
+line). CC class: ADV_TDS.3 / ADV_FSP.4 supporting evidence.*
 
 ## Scope and design rationale
 
@@ -15,7 +17,7 @@ round-trips, and minimal parser attack surface per CC EAL4+ ADV_TDS.3
 ("the simpler the better").
 
 > **Historical note.** The Python POC used a JSON token layout, and an
-> early revision of `fhsm_token.h` still described it. The C
+> early revision of `legacy/include/fhsm_token.h` still described it. The C
 > implementation uses the binary layout below; the stale header comment
 > was corrected when this document was introduced. There is **no
 > byte-level interop** with POC token files — migration is by
@@ -120,8 +122,9 @@ different token fails authentication even if the PIN-derived keys match.
   not, so a deadline written after thirty days of uptime was still thirty days
   in the future on the next boot. A 500 ms throttle became a 29.8-day refusal
   of the correct PIN, reported as `PIN_THROTTLED` with nothing to explain it.
-  Measured, then fixed; `tests/test_throttle_reboot.c` plants a long-uptime
-  deadline in the file and asserts the reload stays within the cap.
+  Measured, then fixed; `modernized/pqHSM/token/tests/header.rs` fills those
+  bytes in the file and asserts the load ignores them and writes them back as
+  zero.
 
   The deadline was never independent state — it is a function of the counter.
   Deriving it removes both the reboot trap and the possibility of the two
@@ -133,9 +136,9 @@ different token fails authentication even if the PIN-derived keys match.
 
 ## Optional sealing companion
 
-With `FHSM_TPM_SEALING=1`, `fhsm_token_init` additionally seals the DEK
-to the TPM 2.0 and writes a companion file `<path>.tpm`
-(see `fhsm_token_tpm.h`). If sealing is requested but no TPM is
+With `PQHSM_TPM_SEALING=1` (or the older `FHSM_TPM_SEALING=1`),
+`fhsm_token_init` additionally seals the DEK to the TPM 2.0 and writes a
+companion file `<path>.tpm` (see `modernized/pqHSM/token/src/tpm.rs`). If sealing is requested but no TPM is
 reachable, initialization **fails hard** (loud misconfiguration, audit
 event `FHSM_EV_SEAL_FAILURE`). The `.tok` format itself is unchanged by
 sealing.
@@ -198,7 +201,7 @@ u8   plaintext[len]        a v4 blob plaintext holding the public objects only
   equally replace the whole file with a token of their own, which a caller
   cannot tell apart before a login either. A login discards the view.
 
-`tests/test_public_objects.c` checks it from the file.
+`modernized/pqHSM/token/tests/store.rs` checks it from the file.
 
 ## Regression note: a wrong PIN and the blob (2.5.1)
 
@@ -212,11 +215,29 @@ allocated, so a wrong PIN, which writes the failure counter:
 - in a fresh process, before any login, dropped the blob, emptying the
   token.
 
-`tests/test_wrong_pin_store.c` reproduces both from the file. The loader
-still accepts a blob whose tag verifies under the zero DEK, so that a store
-damaged by the first case comes back at the owner's next login and is
-re-encrypted under the real DEK; a store emptied by the second case cannot
-be recovered.
+`modernized/pqHSM/token/tests/token_props.rs` (after a logout) and
+`modernized/pqHSM/token/tests/scenarios.rs` (a fresh process) reproduce both
+from the file. The C loader went on accepting a blob whose tag verifies under
+the zero DEK; the Rust one does not (DIV-010 in
+`analysis/pqHSM/DIVERGENCES.md`): such a login fails with
+`CKR_FUNCTION_FAILED` and leaves the file untouched, and the offline command
+`pqhsm-token migrate-zero-dek <slotN.tok>` re-encrypts a store damaged by the
+first case under the real DEK. A store emptied by the second case cannot be
+recovered.
+
+That command is not the installed `/opt/freehsm/bin/pqhsm-token`, which
+provisions tokens and knows only `init` and `info`: it is a separate binary of
+the same name, which `make` does not build. Build it when you need it, back up
+the store, and run it as the token's owner (`make uninstall` does not know this
+copy: remove it after):
+
+```bash
+(cd modernized/pqHSM/token && cargo build --release --locked --features tool)
+sudo install -m 0755 modernized/pqHSM/target/release/pqhsm-token /opt/freehsm/bin/pqhsm-token-migrate
+sudo cp -p /var/lib/freehsm/tokens/slot0.tok /root/slot0.tok.bak
+sudo -u freehsm /opt/freehsm/bin/pqhsm-token-migrate migrate-zero-dek /var/lib/freehsm/tokens/slot0.tok
+sudo rm /opt/freehsm/bin/pqhsm-token-migrate
+```
 
 ## Regression note (found while writing this document)
 
@@ -398,7 +419,7 @@ Properties:
 * **Read v1 / v2 / v3, write v4.** v3 records load with all four counts at
   zero and no `HAS_*` bit, which is what they mean. `tests/fixtures/token-v3.tok`
   is a real file written by the pre-v4 build and kept as a fixture;
-  `tests/test_v3_fixture.c` loads it. A synthesised v3 blob would have been
+  `modernized/pqHSM/token/tests/corpus.rs` loads a copy of it. A synthesised v3 blob would have been
   built from the same beliefs the reader holds and would have agreed with
   itself.
 * Loader bound: `FHSM_OBJ_BLOB_MAX` is now derived from
@@ -436,8 +457,9 @@ and why a template naming anything else is refused at creation.
 
 Offset 118 of the record, the first of the two `pad` bytes after
 `usage_flags`, which every writer since v2 has emitted as zero and no reader
-has looked at. v4 now writes and reads it as `flags3` (`FHSM_OBJF3_*` in
-`fhsm_token.h`); 119 stays pad. The record size and the magic do not change.
+has looked at. v4 now writes and reads it as `flags3` (`FHSM_OBJF3_*` in the
+C's `legacy/include/fhsm_token.h`, `OBJF3_*` in `modernized/pqHSM/p11/src/ffi/sign.rs` and
+`attrs.rs`); 119 stays pad. The record size and the magic do not change.
 
 One bit is defined. `FHSM_OBJF3_ED_CURVE_NAME` (0x01) records that an Edwards
 key was given `CKA_EC_PARAMS` as the RFC 8032 curveName PrintableString
@@ -461,7 +483,7 @@ Why this is not a v5:
   bit in this byte has to stay on; one that restricts belongs in a v5, where
   an old reader fails loudly.
 
-`tests/test_eddsa_params.c` (8) generates a token `edwards448` pair and
+`tests/abi/test_eddsa_params.c` (8) generates a token `edwards448` pair and
 checks, after `C_Finalize` and `C_Initialize`, that the parameter is still
 required and `CKA_EC_PARAMS` still reads back as the string.
 
@@ -492,7 +514,7 @@ same as rewriting every key.
 
 That sounds like the thing to fix. Measured, it mostly is not.
 
-`tests/bench_capacity`, RSA-2048-sized values (1 191 bytes), ext4, this
+`legacy/tests/bench_capacity`, RSA-2048-sized values (1 191 bytes), ext4, this
 sandbox:
 
 | objects | total    | average per key |

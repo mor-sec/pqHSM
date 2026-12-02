@@ -1,5 +1,8 @@
 # FreeHSM C --- Side-Channel Posture (v1.1.0)
 
+<!-- pqhsm-doc: describes-c -->
+> **This document describes the C module.** It was written for FreeHSM's C, which pqHSM has replaced with a Rust rewrite (the C is kept in legacy/ as the test oracle). Its procedures, file names and worked examples are the C's; it is to be rewritten for the Rust in a later phase. The current build and installation are in README.md.
+
 This document audits FreeHSM C against the side-channel attack categories most commonly tested by FIPS 140-3 Level 2/3 evaluators and CC EAL4+ AVA_VAN.5 reviewers.
 
 The module aims for **Level 1** initially, where non-invasive testing is out of scope, but documents Level 2 candidacy gaps below.

@@ -1,5 +1,8 @@
 # What a NIST CST Lab Asks For --- a method, not a submission
 
+<!-- pqhsm-doc: describes-c -->
+> **This document describes the C module.** It was written for FreeHSM's C, which pqHSM has replaced with a Rust rewrite (the C is kept in legacy/ as the test oracle). Its procedures, file names and worked examples are the C's; it is to be rewritten for the Rust in a later phase. The current build and installation are in README.md.
+
 > **No submission is planned.** This checklist enumerates what a CST lab or CC
 > evaluator asks for. It is kept because knowing what the evidence looks like is
 > how you build to it — and because that list is difficult to find outside a

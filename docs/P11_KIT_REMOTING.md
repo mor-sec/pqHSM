@@ -36,8 +36,8 @@ SHA-1, SHA-2, AES and HMAC.
 Signing with the composite key through the socket fails:
 
 ```
-$ fhsm-sign sign --module …/p11-kit-client.so --label k1 --in msg --out msg.sig
-fhsm-sign: C_SignInit failed (0x70)          # CKR_MECHANISM_INVALID
+$ pqhsm-sign sign --module …/p11-kit-client.so --label k1 --in msg --out msg.sig
+pqhsm-sign: C_SignInit failed (0x70)          # CKR_MECHANISM_INVALID
 ```
 
 and **the module never sees the call** — the server-side audit log records
@@ -84,10 +84,13 @@ taken without a parameter, is still open. And no release carries #745 yet:
 is `AGD_OPE` §3.2.
 
 Re-run the measurement rather than trusting this table, which was taken on
-unpatched p11-kit 0.24.0:
+unpatched p11-kit 0.24.0. The probe is a standalone C program kept under
+`legacy/`: `make` builds it alone, not the C module, and it loads whichever
+module it is given, here the installed Rust one:
 
 ```bash
-probes/rest/07_kit_mechanisms ./libfreehsm.so \
+make -C legacy/probes/rest 07_kit_mechanisms
+legacy/probes/rest/07_kit_mechanisms /opt/freehsm/lib/libpqhsm.so \
     /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so
 ```
 
@@ -95,7 +98,7 @@ probes/rest/07_kit_mechanisms ./libfreehsm.so \
 
 `p11-kit server` forks a `p11-kit-remote` child per connection, so each client
 is its own PKCS#11 application with its own login state. That is good news for
-isolation — `probes/rest/06_kit_isolation` shows a client that has not logged
+isolation — `legacy/probes/rest/06_kit_isolation` shows a client that has not logged
 in sees nothing — and it is exactly why the PIN has to travel.
 
 p11-kit remoting does not distribute *authorisations*. It distributes the
@@ -112,15 +115,16 @@ sees it.
 
 ## Setting it up
 
-The commands below were run against p11-kit 0.24.0 and FreeHSM built
-`PROFILE=all-mechanisms`.
+The commands below were run against p11-kit 0.24.0 and FreeHSM's C module built
+`PROFILE=all-mechanisms`; they are written here with the Rust build's names,
+paths and output.
 
 ### On the machine holding the token
 
 ```bash
-export FHSM_TOKENS_DIR=/var/lib/freehsm            # where the token lives
+export PQHSM_TOKENS_DIR=/var/lib/freehsm/tokens    # where the token lives
 p11-kit server -f -n /run/freehsm/p11.sock "pkcs11:" \
-        --provider /usr/lib/freehsm/libfreehsm.so
+        --provider /opt/freehsm/lib/libpqhsm.so
 ```
 
 `-f` keeps it in the foreground, which is what you want under a supervisor and
@@ -134,7 +138,9 @@ P11_KIT_SERVER_PID=4711; export P11_KIT_SERVER_PID;
 
 which are meant to be `eval`-ed.
 
-**The server process needs `FHSM_TOKENS_DIR`, and the client does not.** The
+**The server process needs `PQHSM_TOKENS_DIR`, and the client does not.**
+(The old name, `FHSM_TOKENS_DIR`, is still read when the new one is unset;
+the same holds for every `PQHSM_` variable on this page.) The
 module runs there. A client with the variable set and a server without it
 reaches a server that has no token — the error is `no slot at all`, and it
 points at the wrong machine.
@@ -143,22 +149,22 @@ points at the wrong machine.
 
 ```bash
 export P11_KIT_SERVER_ADDRESS="unix:path=/run/freehsm/p11.sock"
-export FHSM_PIN=…                                  # yes, here; see limit 2
-fhsm-token info --module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so
+export PQHSM_PIN=…                                 # yes, here; see limit 2
+pqhsm-token info --module /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so
 ```
 
 ```
 slot 17
   label          kit
-  manufacturer   Simorgh Labs
-  model          FreeHSM-C-v1
+  manufacturer   pqHSM
+  model          pqHSM-v1
   initialised    yes
 ```
 
 **Note the slot number.** p11-kit gives the token whatever id it likes — 17
 here, not 0. Any tool that assumes slot 0 fails against a p11-kit socket while
-working perfectly against the module; ours enumerate, and `FHSM_SLOT=N`
-overrides when several tokens are present.
+working perfectly against the module; ours enumerate, and `--slot N`
+chooses when several tokens are present.
 
 ### Over SSH
 
@@ -190,7 +196,7 @@ second entry — a defect of ours that p11-kit's fork-per-connection merely made
 systematic. See [`AUDIT_DURABILITY.md`](AUDIT_DURABILITY.md).
 
 The practical consequence: **a busy server produces many log files**, one per
-connection, and `freehsm-audit verify` checks one chain at a time. Plan the
+connection, and `pqhsm-audit verify` checks one chain at a time. Plan the
 rotation and the verification around that rather than around a single file.
 
 ---
@@ -198,7 +204,7 @@ rotation and the verification around that rather than around a single file.
 ## Troubleshooting
 
 **`C_SignInit failed (0x70)`** — `CKR_MECHANISM_INVALID`, and almost certainly
-limit 1. Confirm with `probes/rest/07_kit_mechanisms`: if the mechanism is in
+limit 1. Confirm with `legacy/probes/rest/07_kit_mechanisms`: if the mechanism is in
 the module's list and not in the socket's, p11-kit dropped it and no
 configuration will bring it back.
 
@@ -206,7 +212,7 @@ configuration will bring it back.
 one message**, and the client cannot tell them apart:
 
 * the server is running and its token directory is empty — check
-  `FHSM_TOKENS_DIR` **on the server**, not on the client;
+  `PQHSM_TOKENS_DIR` **on the server**, not on the client;
 * there is no server behind that socket path at all — a stale socket file
   outlives the process that made it, and `p11-kit-client.so` reports an empty
   slot list rather than a connection error.
@@ -236,5 +242,5 @@ process-per-client server costs".
   answer to network access for an authority, and what is.
 * [`DAEMON_PIN.md`](DAEMON_PIN.md) — how a PIN reaches a daemon without an
   operator seeing it, which is what limit 2 gives up.
-* `probes/rest/06_kit_isolation`, `probes/rest/07_kit_mechanisms` — the two
+* `legacy/probes/rest/06_kit_isolation`, `legacy/probes/rest/07_kit_mechanisms` — the two
   measurements this page rests on, written to be re-run.

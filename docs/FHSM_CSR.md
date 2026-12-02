@@ -3,9 +3,9 @@ SPDX-FileCopyrightText: 2026 Afchine Madjlessi <afchine.mad@gmail.com>
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# `fhsm-csr` — certification requests and roots with a key held in a PKCS#11 module
+# `pqhsm-csr` — certification requests and roots with a key held in a PKCS#11 module
 
-`fhsm-csr` creates a key pair inside a PKCS#11 module and uses it to produce
+`pqhsm-csr` creates a key pair inside a PKCS#11 module and uses it to produce
 PKCS#10 certification requests and self-signed CA certificates. The private key
 is generated in the module and never leaves it; every signature is made by the
 module through `C_Sign`.
@@ -16,6 +16,21 @@ All but the composite are approved in the default `nist-approved-only` profile,
 and everything made with them can be checked by OpenSSL and the rest of the
 ordinary tooling.
 
+Installed by `sudo make install` as `/opt/freehsm/bin/pqhsm-csr`; the old name
+`fhsm-csr` remains a link to it for one release.
+
+**On an installed host**, the examples below leave three things out. The tools are in
+`/opt/freehsm/bin`, which is not on `PATH`; they load `./libfreehsm.so` unless
+`--module` names another module; and the token directory, `/var/lib/freehsm/tokens`,
+is open to the user `freehsm` only. So run them as that user, with the module named:
+
+```bash
+sudo -u freehsm /opt/freehsm/bin/pqhsm-csr ... --module /opt/freehsm/lib/libpqhsm.so
+```
+
+Not as root: the files a tool creates there would be root's, and `pqhsm-service`,
+which runs as `freehsm`, could no longer open the token.
+
 **For a composite key, read [Limitations](#limitations) before relying on it.**
 The composite algorithm is not yet implemented by general-purpose tooling,
 which constrains what a request produced with one can be used for today.
@@ -25,16 +40,17 @@ which constrains what a request produced with one can be used for today.
 ## Synopsis
 
 ```
-fhsm-csr keygen --label NAME [--alg ALG] [--module PATH] [--slot N]
-fhsm-csr csr    --label NAME --subject DN [--out FILE] [--pem] [--module PATH] [--slot N]
-fhsm-csr root   --label NAME --subject DN [--days N] [--serial N] [--out FILE] [--pem] ...
+pqhsm-csr keygen --label NAME [--alg ALG] [--module PATH] [--slot N]
+pqhsm-csr csr    --label NAME --subject DN [--out FILE] [--pem] [--module PATH] [--slot N]
+pqhsm-csr root   --label NAME --subject DN [--days N] [--serial N] [--out FILE] [--pem] ...
 
-fhsm-ca  issue  --label NAME --ca-cert FILE --csr FILE [--subject DN] [--san LIST] [--crl-url URL]... [--days N] ...
-fhsm-ca  revoke --db FILE --serial HEX [--reason NAME] [--date WHEN]
-fhsm-ca  crl    --label NAME --ca-cert FILE --db FILE [--days N] [--out FILE] [--pem]
+pqhsm-ca  issue  --label NAME --ca-cert FILE --csr FILE [--subject DN] [--san LIST] [--crl-url URL]... [--days N] ...
+pqhsm-ca  revoke --db FILE --serial HEX [--reason NAME] [--date WHEN]
+pqhsm-ca  crl    --label NAME --ca-cert FILE --db FILE [--days N] [--out FILE] [--pem]
 ```
 
-The PIN is read from the `FHSM_PIN` environment variable.
+The PIN is read from the `FHSM_PIN` environment variable (`PQHSM_PIN` first,
+when set), or asked for at a terminal when it is unset.
 
 ---
 
@@ -44,8 +60,8 @@ The PIN is read from the `FHSM_PIN` environment variable.
 
 Generates a key pair as two token objects sharing one label: a public key and a
 private key, the private one sensitive and for signing only. `--alg` chooses
-the algorithm, once: every other command — here, in `fhsm-ca` and in
-`fhsm-sign` — reads it off the key and signs with the mechanism that goes with
+the algorithm, once: every other command — here, in `pqhsm-ca` and in
+`pqhsm-sign` — reads it off the key and signs with the mechanism that goes with
 it, so none of them takes an `--alg` of its own.
 
 | `--alg` | Key | Signs with | In X.509 |
@@ -59,9 +75,9 @@ it, so none of them takes an `--alg` of its own.
 | `ml-dsa-44`, `-65`, `-87` | ML-DSA | `CKM_ML_DSA` | id-ml-dsa-44/65/87 |
 
 ```bash
-export FHSM_PIN=…
-fhsm-csr keygen --label ca                       # composite
-fhsm-csr keygen --label web --alg ecdsa-p256
+export PQHSM_PIN=…
+pqhsm-csr keygen --label ca                       # composite: all-mechanisms builds only
+pqhsm-csr keygen --label web --alg ecdsa-p256
 ```
 
 An RSA key alone does not say which padding it is for, so keygen sets the key's
@@ -81,9 +97,9 @@ unrepresentable rather than by checking for it.
 ### `csr` — produce a PKCS#10 certification request
 
 ```bash
-fhsm-csr csr --label ca \
-             --subject "/C=FR/O=Simorgh Labs/CN=demo.example" \
-             --out demo.csr.der
+pqhsm-csr csr --label ca \
+              --subject "/C=FR/O=Simorgh Labs/CN=demo.example" \
+              --out demo.csr.der
 ```
 
 The request is signed by the module over the DER of `CertificationRequestInfo`.
@@ -91,10 +107,10 @@ The request is signed by the module over the DER of `CertificationRequestInfo`.
 ### `root` — produce a self-signed CA certificate
 
 ```bash
-fhsm-csr root --label ca \
-              --subject "/C=FR/O=Simorgh Labs/CN=Simorgh Composite Root" \
-              --days 3650 --serial 1 \
-              --out ca.der
+pqhsm-csr root --label ca \
+               --subject "/C=FR/O=Simorgh Labs/CN=Simorgh Composite Root" \
+               --days 3650 --serial 1 \
+               --out ca.der
 ```
 
 A v3 certificate with `basicConstraints CA:TRUE` and
@@ -118,8 +134,9 @@ computed as SHA-1 of the composite public key (RFC 5280 §4.2.1.2 method 1).
 
 ### The PIN, and why there is no `--pin`
 
-The PIN is read from `FHSM_PIN` and from nowhere else. Passing `--pin` prints
-an explanation and exits non-zero.
+The PIN is read from `FHSM_PIN` or, when that is unset and standard input is a
+terminal, typed there without echo; never from an argument. Passing `--pin`
+prints an explanation and exits non-zero.
 
 A PIN given as a command-line argument is visible in `ps` to every user on the
 machine, and it lands in shell history. A tool that offers the convenient
@@ -130,20 +147,20 @@ account and source it, or pass it through the process environment from a
 secrets manager:
 
 ```bash
-FHSM_PIN="$(systemd-creds cat fhsm-pin)" fhsm-csr csr --label ca --subject …
+FHSM_PIN="$(systemd-creds cat fhsm-pin)" pqhsm-csr csr --label ca --subject …
 ```
 
 ---
 
 ## Working with another PKCS#11 module
 
-`fhsm-csr` loads the module at runtime and uses only standard PKCS#11 calls, so
+`pqhsm-csr` loads the module at runtime and uses only standard PKCS#11 calls, so
 it drives **any** module implementing `CKM_COMPOSITE_MLDSA65_ED25519`, not only
-FreeHSM. The composite DER encoding is built inside the tool; the key stays
+pqHSM. The composite DER encoding is built inside the tool; the key stays
 wherever the module keeps it.
 
 ```bash
-fhsm-csr keygen --label ca --module /usr/lib/softhsm/libsofthsm2.so --slot 1
+pqhsm-csr keygen --label ca --module /usr/lib/softhsm/libsofthsm2.so --slot 1
 ```
 
 An institution that already owns a hardware HSM can use these tools with it.
@@ -155,21 +172,21 @@ That is the point of the layering, and it is the one thing a PKI which merely
 ## A complete example
 
 ```bash
-export FHSM_PIN=…
+export PQHSM_PIN=…
 
 # 1. a key for the CA, generated inside the module
-fhsm-csr keygen --label root-ca
+pqhsm-csr keygen --label root-ca --alg ecdsa-p384
 
 # 2. the CA's own certificate, self-signed, ten years
-fhsm-csr root --label root-ca \
-              --subject "/C=FR/O=Université Exemple/CN=Exemple Root CA" \
-              --days 3650 --out root-ca.crt --pem
+pqhsm-csr root --label root-ca \
+               --subject "/C=FR/O=Université Exemple/CN=Exemple Root CA" \
+               --days 3650 --out root-ca.crt --pem
 
 # 3. a key and a request for a server
-fhsm-csr keygen --label web01
-fhsm-csr csr --label web01 \
-             --subject "/C=FR/O=Université Exemple/CN=web01.exemple.fr" \
-             --out web01.csr --pem
+pqhsm-csr keygen --label web01 --alg ecdsa-p384
+pqhsm-csr csr --label web01 \
+              --subject "/C=FR/O=Université Exemple/CN=web01.exemple.fr" \
+              --out web01.csr --pem
 ```
 
 Both outputs can be read with the usual tools:
@@ -233,8 +250,8 @@ limitation of the implementation: the composite signatures produced here match
 the draft's own Appendix D vectors byte for byte. See
 `docs/COMPOSITE_SIGS_GAP.md` for what conformance was checked against.
 
-**Issuance, revocation, CRLs and OCSP live in `fhsm-ca`** and are documented
-in [`FHSM_CA.md`](FHSM_CA.md). `fhsm-csr root` signs the CA's own certificate;
+**Issuance, revocation, CRLs and OCSP live in `pqhsm-ca`** and are documented
+in [`FHSM_CA.md`](FHSM_CA.md). `pqhsm-csr root` signs the CA's own certificate;
 everything the CA then does to somebody else's request is the other tool.
 
 ---
@@ -244,10 +261,10 @@ everything the CA then does to somebody else's request is the other tool.
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | Usage error, `FHSM_PIN` unset, or `--pin` passed |
+| `1` | Usage error, `FHSM_PIN` unset with no terminal to ask at, or `--pin` passed |
 | `2` | Module could not be loaded, or a PKCS#11 call failed |
 | `3` | No key with that label, or more than one; or a malformed revocation database |
-| `4` | The request's signature does not match the key it carries (`fhsm-ca issue`) |
+| `4` | The request's signature does not match the key it carries (`pqhsm-ca issue`) |
 | `5` | That serial is already revoked; the database was left unchanged |
 
 Two keys sharing a label is refused rather than resolved by taking the first
@@ -259,7 +276,7 @@ that fails.
 ## Troubleshooting
 
 **`C_OpenSession failed (0xe0)`** — `CKR_TOKEN_NOT_PRESENT`. The slot has no
-initialised token. Run `fhsm-token init` first (see
+initialised token. Run `pqhsm-token init` first (see
 [`FHSM_TOKEN.md`](FHSM_TOKEN.md)), and check `FHSM_TOKENS_DIR` points where you
 think it does.
 
