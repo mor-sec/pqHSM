@@ -1,0 +1,36 @@
+# ===========================================================================
+# .github/workflows/legacy.yml
+#
+# The C oracle in legacy/ (FreeHSM's C, which pqHSM replaced): built and its
+# suite run, by hand only (slice 5e). Nothing else in CI reads legacy/; it
+# goes one release after the first pqHSM release (PHASE6_PLAN.md §8.2, 5d).
+# ===========================================================================
+name: legacy
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository_owner }}/pqhsm-build:debian13-20261006-rust1.99.1-nightly2026-11-10
+      options: --user root
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the C module, tools and service, and run its suite (unprivileged)
+        run: |
+          set -o pipefail
+          chown -R freehsm: .
+          runuser -u freehsm -- make -C legacy all 2>&1 | tee legacy-build.log
+          runuser -u freehsm -- make -C legacy tests 2>&1 | tee legacy-tests.log
+          ! grep -E '^(FAIL|not ok)' legacy-tests.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: legacy-logs
+          path: legacy-*.log
+          retention-days: 14

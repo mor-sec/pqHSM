@@ -1878,3 +1878,356 @@ Decisions (user): Rust 1.99.1 pinned in `Dockerfile.build` ("Pin it in Dockerfil
 | A `rust` job: clippy and `cargo test` as the image's `freehsm` user (the unreadable-file goldens need no CAP_DAC_OVERRIDE), then the hybrid build | `ci.yml` |
 
 Not yet: the image must be rebuilt and published (build-image.yml, on push to main or by hand) before any job can start, since every workflow now names the new tag. The C jobs then run in an image that differs only by `/usr/local`'s Rust, so their outputs should not move; the reproducibility job checks that. The hybrid harness, the Rust module's reproducible build and the C build's removal from the default pipeline remain for the cutover.
+
+### Slice 5a: the module on Cargo alone (2026-11-24)
+
+Plan: `PHASE6_PLAN.md` §8.2 5a (user: "Approve, Cargo alone (Recommended)"). `cargo build --release -p pqhsm-module` now links `libpqhsm.so` itself; the hybrid build's `$(LIB)` is a copy of it.
+
+| What | Where |
+|---|---|
+| `cdylib` beside `staticlib` and `rlib`; the 62 `C_*` and `fhsm_kat_results` defined in the module crate, each forwarding to the crate entry point with `interface.c`'s C-level types (`C_GetSlotList`'s `CK_BBOOL` as `u8`) | `module/src/lib.rs`, `module/Cargo.toml` |
+| The link: soname `libpqhsm.so`; `--exclude-libs,ALL`, so no symbol of a dependency rlib reaches the dynamic table and the exports are the module crate's own; std's unwinder from `libgcc_eh.a` (hybrid.mk's `-static-libgcc`), so `NEEDED` has no `libgcc_s.so.1`; `-z defs` | `module/build.rs` |
+| `fhsm_build_fips_strict` a Rust static (0 with feature `all-mechanisms`), the audit switch a const (false with `audit-optional`); the module and the service forward both features | `p11/src/ffi/sys.rs`, `p11`, `module`, `service` `Cargo.toml` |
+| The `.fhsm_digest` array a `#[used]` `#[link_section]` static, read only through volatile loads; `sign_module.sh` patches it unchanged | `selftest/src/ffi/c_abi.rs` |
+| The Rust callers of C's variadic `fhsm_audit_event` call `pqhsm_audit_event_v` with the pairs flattened (at most two, as before; the token one) | `p11/src/ffi/sys.rs`, `state.rs`, `token/src/ffi/token_abi.rs` |
+| Deleted: `p11/shim/interface.c`, `p11/shim/build_config.c`, `crypto/shim/kat_results.c`, `selftest/shim/integrity_digest.c`. `audit/shim/audit_event.c` stays for the C callers until 5d | |
+| hybrid.mk: the three objects empty; the profile and `-DFHSM_AUDIT_MANDATORY=0` mapped to the features; cargo run on every make (`+`, so `make -n` agrees) and left to decide; the service link without `--exclude-libs` | `hybrid.mk` |
+| Token tests: no audit double; `pqhsm-audit` with `ffi` as a dev-dependency (no log is open, so it drops each event), and two unreachable state doubles | `token/Cargo.toml`, `token/tests/store_common/c_doubles.rs` |
+| The ABI report and its reference | `scripts/abi_report.sh`, `testdata/abi/libpqhsm.txt` |
+
+Differences from the plan: the export set is held by `--exclude-libs` and forwarders in the module crate, not a version script (rustc passes its own, listing every `#[no_mangle]` of every crate as global, and a second script's wildcard `local` does not override it); the report is the guard. The cargo output is `libpqhsm_module.so` (the crate keeps its name, for pqhsm-service's `extern crate`); installs copy it as `libpqhsm.so`.
+
+Evidence: `abi_report.sh` on the signed Cargo-built library is identical to the hybrid's for both profiles (soname, NEEDED, RELRO, BIND_NOW, no exec stack, no TEXTREL, the 48-byte digest, the same 63 exports); its other undefined symbols are versioned libc/libcrypto ones and four weak ones. The release module, signed, passes its integrity check and stops at the absent FIPS provider (0x80000009); with one `.text` byte changed, or the digest zeroed, it refuses (0x80000002), and `FHSM_INTEGRITY_ALLOW_UNSIGNED=1` changes nothing (DIV-034). `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`, the selftest and token crates with `ffi`, and clippy with both features: clean. Harness run 32 (rc=0) against run 29: every row the same but the swap counts above, the record total (which varies run to run) and one extra command, `make -n`'s `cp` of the cdylib to `libfreehsm.so` (a dry run cannot re-stat; the list now filters it). The installed release module still passed its integrity check after `install-pqhsm`'s recursive `make install`, so a real make does not re-copy over the signed library. pqhsm-service: dynamic exports 1 (C_GetFunctionList 1). The library is 1.2 MB against the hybrid's 6.5 MB: cargo's `--gc-sections` drops what the module never calls (the revocation code, which the tools reach through pqhsm-pkiops, never exported), so the harness's symbol-table counts for the revocation, heap, DRBG, core and KAT swaps fall (revocation 28 to 0).
+
+### Slice 5a review (architecture-critic, 2026-11-24)
+
+| # | Finding | Resolution |
+|---|---|---|
+| H1 | pqhsm-service's `C_GetFunctionList` now comes from its staticlib, which `--exclude-libs` hides; `--export-dynamic-symbol` cannot bring it back | Confirmed (run 30: exports 0). The service link filters the flag out; `inner.sh` prints FAIL if the export is missing |
+| M1 | The tables point at the exported `C_*`, so another `RTLD_GLOBAL` module's symbols can interpose (as C's did) | Pre-existing; not changed here: `-Bsymbolic-functions` or the tables on `pqhsm_C_*` would be a behaviour difference, for the user to decide as a DIV |
+| M2 | The test_tpm staticlib ignored the profile and the audit switch | It takes `$(PQHSM_CFG)` |
+| L1 | The feature stamp could leave a stale `.so` after a manual cargo build | Cargo on every make; first without `+`, which made `make -n tests` print the rebuild and run 31 ran it as 41 extra commands; with `+` |
+| L2 | No version script, as the plan said | Recorded above |
+| L3 | Undefined symbols were not checked at link time | `-z defs` |
+| L4 | The digest static was `pub` | Private |
+| L5 | Stale comments (hybrid.mk, `token.rs`, `p11/Cargo.toml`) | Updated |
+| L6 | A `Vec` per token audit event | A two-pointer array |
+
+### Slice 5b: the binaries on Cargo alone (2026-11-25)
+
+Plan: `PHASE6_PLAN.md` §8.2 5b, with the two §8.4 decisions (user: "Move it unchanged (Recommended)" for the GUI, "The Rust one (Recommended)" for the verifier).
+
+| What | Where |
+|---|---|
+| pqhsm-service a Cargo `[[bin]]`: `#![no_main]` and a C `main`, so start-up is as with `main.c` (no std runtime set-up; the library installs its own signal dispositions); `test = false`, since that `main` would replace the test harness's. `pqhsm_service_main` is a plain Rust function now. `service/shim/main.c` deleted, the staticlib crate type dropped | `service/src/main.rs`, `service/Cargo.toml`, `service/src/lib.rs` |
+| The binary's link: `--export-dynamic-symbol` and `--undefined` for `C_GetFunctionList` (exported and kept, nothing else), the unwinder from `libgcc_eh.a` | `service/build.rs` |
+| hybrid.mk: `service/pqhsm-service` a copy of the cargo binary, made every time; `install-pqhsm` copies the cargo outputs over `$(LIB)` and the service before signing | `hybrid.mk` |
+| The installed verifier is audit-verify's `pqhsm-audit`, `freehsm-audit` its link; `tools/freehsm-audit` stays as the oracle until 5d. `install_check.sh` asserts the installed file is the Rust binary and not the C one | `hybrid.mk`, `install_check.sh` |
+| Both verifiers on every corpus log (step 6b): same output and exit code, with a floor of logs both find intact | `inner.sh` |
+| The GUI: `tools/fhsm_gui.c` and `tests/gui_smoke.sh` moved (`git mv`), the C unchanged; a makefile linking `pqhsm-pkiops` alone (the composite and revocation objects it also linked were empty in the hybrid build); copies of the five legacy headers it includes, which the harness compares with the originals until 5d. The legacy Makefile's and hybrid.mk's GUI rules removed; CI's `gui-smoke` job and `docs/FHSM_GUI.md` name the new commands | `gui/`, `Makefile`, `hybrid.mk`, `ci.yml`, `docs/FHSM_GUI.md` |
+
+Differences from the plan: none in substance. The GUI's headers are copies rather than moved, because the legacy tree still builds from them until 5d; the comments inside `fhsm_gui.c` that say "make gui" are left as they were, since the decision was to move the C unchanged.
+
+Evidence: in the pinned image the binary exports exactly `C_GetFunctionList`, its NEEDED is libssl, libcrypto, libc and the loader (no libgcc_s), it carries `.fhsm_digest`, and `--profile` answers for both feature sets. Clippy (`-D warnings`) and `cargo test --workspace` pass. Harness run 33: rc=0, the same as run 32 except the new rows: the verifiers agree on all 160 corpus logs, the GUI built from its makefile passes `gui_smoke` (292 Rust pkiops symbols, `fhsm_rev_db_lock` present), and `install-pqhsm` installs the Rust verifier. Run 34, with the review's fixes: rc=0; the service's ELF row hardened (RELRO, BIND_NOW, no exec stack, no TEXTREL, the 48-byte digest, the one export); the header copies as the legacy ones; the verifiers agree on 160 logs, 159 intact for both and one that both report not intact, alike (step 6b keeps only differing logs, so which one is not recorded).
+
+### Slice 5b review (architecture-critic, 2026-11-25)
+
+| # | Finding | Resolution |
+|---|---|---|
+| M1 | After a feature switch Cargo can put back an older build with its old mtime, so make keeps a stale copy of the service (and of `$(LIB)`, since 5a), which `install-pqhsm` would sign and install | The service copy runs every time; `install-pqhsm` copies both cargo outputs before signing. `$(LIB)` itself stays mtime-driven: with `FORCE` every make would relink the tests |
+| M2 | Step 6b would pass with both tools failing alike, or with no logs | It counts logs intact for both and prints FAIL at zero or on any difference |
+| L1 | Nothing checked the binary's RELRO, BIND_NOW, stack or exports | `abi_report.sh` on it in the harness, FAIL unless hardened, digest present, `C_GetFunctionList` the only export and no libgcc_s |
+| L2 | Keeping the export depended on something referencing it | `--undefined=C_GetFunctionList` |
+| L3 | The header copies could drift | The harness compares them with the legacy originals |
+| L4 | The GUI makefile: `_FORTIFY_SOURCE` redefinition on compilers that predefine it, no header prerequisites, pkg-config noise | `-U` first; headers and the makefile as prerequisites; stderr silenced |
+| L5 | `docs/FHSM_GUI.md` named the removed targets | Updated; the comments inside `fhsm_gui.c` left (the C moves unchanged) |
+| L6 | The link-line count could pass on a different `CC`; a stale GUI binary could reach the harness | The count dropped (the nm checks are the evidence); `run.sh` excludes the binary |
+| L7 | A redundant `extern crate`, an exported `pqhsm_service_main` | Both removed; `rerun-if-changed` not added (cargo reruns on any package change) |
+
+### Slice 5c: the tests (2026-11-26)
+
+Plan: `PHASE6_PLAN.md` §8.2 5c, with the §8.4 decision (user: "Keep as tests/abi/ (Recommended)"). Every move is a `git mv`; the binaries stay `tests/<name>` in the legacy Makefile, so the harness's commands are unchanged.
+
+The 116 C test sources of `tests/`, sorted by their link line in the legacy Makefile:
+
+| Group | Count | To | Why |
+|---|---|---|---|
+| `-ldl` only (dlopen the module) | 56 | `tests/abi/` | the PKCS#11 ABI alone |
+| the 21 mixed ones, below | 14 + 7 | 14 `tests/abi/`, 7 `legacy/tests/` | one by one |
+| the library objects (`$(LIB_OBJ)`, internal `fhsm_*` calls) | 33 | `legacy/tests/` | test C internals; the oracle's |
+| the pkiops C ABI | 6 | `modernized/pqHSM/gui/tests/` | the GUI is that ABI's only consumer |
+
+The mixed ones (the plan counted 20; the `bench_fsync_floor` rule makes 21):
+- On `$(LDFLAGS)`, which links libcrypto: `test_p11_loader`, `probe_fips_loaded`, `probe_secure_heap`, `test_secure_heap_shared`, `test_aes_gmac_multipart`, `test_aes_sizes`, `test_rsa_oaep`, `test_ecdh_peer_point`, `test_derive_hkdf`, `test_pbkd2` and `test_gmac_params` go to `tests/abi/`. Each dlopens the module and uses libcrypto only to check its output.
+- `probe_digestsign_stream` and `probe_hash_ml_dsa` go to `legacy/tests/`. They are OpenSSL alone, with no module.
+- `bench_fsync_floor` goes to `legacy/tests/`. It is the OS alone.
+- Of the seven with no rule, `mldsa_e2e`, `mlkem_e2e` and `slhdsa_e2e` (prebuilt by `tests/coverage_matrix.sh`, ABI) go to `tests/abi/`.
+- `make_v3_fixture`, `probe_keygen_drbg`, `probe_pqc_key_lengths` and `test_dispatch` go to `legacy/tests/`. The first two use internals, the third is OpenSSL alone, and the last is read by `extract_topology.py`.
+
+| What | Where |
+|---|---|
+| `tools/p11_util.h`, `tools/p11_err.h` moved with the ABI tests; the legacy Makefile's CFLAGS gain `-Itests/abi`, so `tools/pkiops.c` still builds | `tests/abi/`, `Makefile` |
+| The ABI tests' own build: a makefile against any module, `check.sh` running the legacy `tests` recipe's 63 lines plus one new (`runs.txt`) each in a fresh directory holding the module as `./libfreehsm.so`; a built program with no run line that is not on the "built only" list fails | `tests/abi/{Makefile,check.sh,runs.txt}` |
+| DIV-059 (`ulMinPinLen` 8) and DIV-057 (no `CKA_SENSITIVE` FALSE in an ECDH template), which `inner.sh` patched into its copy, are in the `tests/abi/` sources; the C tree (`/c`) keeps C's. `div057_peer_value.c` deleted | `tests/abi/test_input_validation.c`, `probe_ecdh_curves.c`, `test_ecdh_peer_point.c` |
+| Harness: `make -C tests/abi check` on the default and all-mechanisms modules (dev bypass: no FIPS provider in the container, and a release module stops at it); the heap test, the DRBG probe and the call log find their sources at the new paths | `inner.sh` |
+| The tampered-module case of `test_integrity.c`, end to end: a copy of the installed signed module with one `.text` byte flipped is refused by the signature check; an untouched copy, the control, reaches the provider | `install_check.sh` |
+| hybrid.mk: the pkiops tests' main source is the rule's `.c` prerequisite | `hybrid.mk` |
+| `make clean` removes the binaries of all three source directories; `make dist` ships them | `Makefile` |
+
+Rust twins, where a legacy test was the only cover (the test engineer's gap list, highest first):
+
+| Legacy test | Twin |
+|---|---|
+| `fuzz/fuzz_pq_params.c` | `p11/src/ffi/sign.rs` `pq_context_block_is_parsed_as_the_c_fuzzer_required`: every hedge, context length, NULL context and block length, NULL `pParameter`, for ML-DSA and SLH-DSA |
+| `test_wrong_pin_store.c` | `token/tests/token_props.rs` `a_wrong_pin_after_a_logout_keeps_every_object_rule088` |
+| `test_token_capacity.c` | `token_props.rs` `a_full_token_is_written_and_read_back`: 1024 objects, eight 12000-byte certificates, `DEVICE_MEMORY` past the cap, all back after a reload |
+| `test_audit_multiproc.c` | `audit/tests/log.rs` `two_simultaneous_opens_of_one_base_get_adjacent_files_that_each_verify` (threads: the numbering relies on `O_EXCL` alone, no in-process lock) |
+| `test_composite_sign.c` | `pki/tests/composite_golden.rs` `fresh_key_pairs_differ_and_a_signature_fails_under_the_other_key` |
+| `test_v3_fixture.c` | `token/tests/corpus.rs` `the_c_written_v3_fixture_loads_and_migrates` (the fixture copied to `token/tests/golden/v3/`) |
+| `test_pin_length.c` | `token/tests/token_ffi.rs` `login_reads_exactly_the_pin_length` (a PIN ending at a `PROT_NONE` page) |
+| `test_apilock.c` (the one true gap) | `p11/tests/apilock.rs`, its own binary: the deferred release step by step |
+| `test_smoke.c`'s export check | `tests/abi/test_kat_results.c`: `fhsm_kat_results` after `C_Initialize`, by dlsym |
+
+Not twinned, low risk or covered in part elsewhere: `test_tpm`'s eight threads; the secure-heap routing (`test_secure_heap`; the cap is in `c_doubles`); the audit C ABI's latch; the cargo-fuzz targets have no CI (slice 5e ports `fuzz.yml`).
+
+Differences from the plan: the plan's "20 mixed" are 21. The harness runs `tests/abi` on the dev-bypass module, not the signed one, since the container has no FIPS provider. The signed module's integrity is exercised by `install_check.sh` instead. The pkiops tests went to the GUI rather than `tests/abi`, because they link `pqhsm-pkiops`, not the module.
+
+Evidence:
+- In the pinned image, clippy (`-D warnings`, plain and with features) is clean. `cargo test --workspace` and the ffi feature tests pass, with each twin run.
+- Harness run 39 (rc=0), against run 34 (5b's last), shows only these differences:
+  - The new rows: `tests/abi` passes 64 of 64 on the default module and 64 of 64 on the all-mechanisms one. The tampered copy is refused by the signature check, and the untouched copy reaches the provider.
+  - The corpus record count, which follows timing (61 same and 7 expected DIFFs, as before).
+  - "C reading Rust-written" lists 2 lines, not 4. These are the size-only pairs of freshly generated keys.
+- `make tests` passes 106 of 106. The verifiers agree on all 160 corpus logs. The installed module and service pass their integrity check and stop at the provider.
+- Runs 35 to 38 found what the table below records.
+
+Left for later: the legacy Makefile still builds `gui/tests/*.c` and the GUI makefile does not (5d, with the move). `make asan` and the FIPS job in `ci.yml` build the C module and run every `tests/test_*`, now including `test_input_validation` with DIV-059, which fails on C (5e; Actions are off until then). `analysis/pqHSM/extract_topology.py` has failed since 5b (`tools/fhsm_gui.c` moved); its outputs are Phase 0 snapshots, and the 5c path is updated in it anyway.
+
+### Slice 5c review (architecture-critic, 2026-11-26)
+
+| # | Finding | Resolution |
+|---|---|---|
+| H1 | hybrid.mk's pkiops recipe used `$<`, which with that rule's own recipe is the library (its prerequisite comes first), so the six tests linked without `main` | `$(firstword $(filter %.c,$^))`; run 35 had shown it (rc 127, and `test_secure_heap_shared`, after them in `TEST_BINS`, not built) |
+| H2 | The harness's heap-test patch named the old path, so the hybrid test ran unpatched (0x104) | The function takes the file; each tree passes its own |
+| H3 | The call-log build could not find `p11_err.h` | `-Itests/abi` in its flags |
+| H4 | `make asan` and the FIPS job run the DIV-patched `test_input_validation` on the C module | Left for 5e, which rebuilds CI; Actions are off until then |
+| M1 | `make clean` matched no test binary after the move; `make dist` left out two source directories | Both fixed |
+| M2 | The capacity twin accepted any error | `Err(Rv::DEVICE_MEMORY)`, as C asserted |
+| M3 | The tampered-module case passed on any failure | Requires the signature-mismatch message, and an untouched copy run the same way reaches the provider |
+| M4 | `check.sh` set `LD_LIBRARY_PATH` before `eval`, which dash does not export | Exported in the subshell |
+| L1 | The PQ twin left out a NULL `pParameter` | Added |
+| L2 | The wrong-PIN twin does not show the store refuses a zero DEK | Implied: a store under a zero DEK no longer logs in (DIV-010, `corpus.rs`), and the twin's reload logs in with the PIN and finds every object |
+| L3 | `check.sh`: a truncated `runs.txt` passed; stdin was `runs.txt` | Every built program must have run or be on the "built only" line; stdin `/dev/null`. No per-test timeout: the lines begin with assignments, which `timeout` cannot run, and the harness has its own. The probes still exit 0 whatever happens; they print, and the harness has no C side for them |
+| L4 | The v3 twin did not show the file became v4 | It asserts the file was rewritten larger (825 to 2261 bytes; the load or login already rewrites it, before the label write) |
+| L5 | `extract_topology.py` named the old header path | Updated (the script fails since 5b for another moved file; see above) |
+| L6 | The GUI makefile does not build `gui/tests` | 5d |
+| L7 | `test_ecdh_peer_point.c` did not check its second dlopen | Checked |
+
+Found by the harness after the review:
+
+| Run | Finding | Resolution |
+|---|---|---|
+| 35 | `tests/abi` did not build: `p11_util.h` includes `fhsm_composite.h`, from `include/` | `-I../../include` in its makefile; `test_kat_results.c` takes its function pointers as the other tests do (`-Wpedantic`) |
+| 36 | The installed module was unsigned. The tree copy (GNU tar keeps whole seconds) left the profile stamp a second newer than the generated headers, so the install regenerated them, recompiled, and the inner `make install` copied the unsigned cargo output over the signed `libfreehsm.so`. `make generate` writes the stamp after the headers, so once one regeneration happens, the next make regenerates again (a legacy-build quirk, gone with 5d). A defect of `install-pqhsm` since 5b's M1 fix, which only this timing showed | The inner make runs with `-o $(LIB)`, so the signed file is never remade. The harness did not reproduce the sequence on demand: aging the generated files (runs 38, 39) makes the outer make regenerate, before signing, and the inner make then has nothing to do. `-o` was shown on a makefile of `install-pqhsm`'s shape instead (a prerequisite made newer after signing: without it the inner make installs the unsigned copy, with it the signed one) |
+| 36 | `probe_ecdh_curves` failed on the all-mechanisms module. With DIV-057 its X25519 secrets stay sensitive, and it compared them by reading `CKA_VALUE`. Before 5c the harness never ran it there (the default profile skips X25519) | It compares them wrapped under one session AES key (AES-KW is deterministic), as `test_ecdh_peer_point.c` exports its secret |
+| 36 | The new tampered-module line pushed the install row out of the summary's `tail -2` | `tail -3`; the FIPS step's `tail -1` takes two |
+
+### Slice 5d: the move (2026-11-26)
+
+Two decisions first (user, 2026-11-26): the Cargo workspace stays at `modernized/pqHSM/` for this PR ("Keep it for this PR (Recommended)"), and `hybrid.mk` with its harness is frozen into `legacy/` rather than rewired or deleted ("Freeze into legacy/ (Recommended)"). The frozen hybrid runs at `0f481e9`, the last hybrid state; run 39 was its last full run.
+
+| Where | What |
+|---|---|
+| `legacy/` (`git mv`, history kept) | `src/`, `include/`, `tools/`, `service/`, `probes/`, `disabled/`, `dist/`, the legacy `Makefile`, `Dockerfile.test`, `CHANGELOG.md`, the 25 `RELEASE_v*.md`; `kat/`'s C (`kat/cavp/` stays: the module reads `sha2_256_short.rsp`); `fuzz/`'s C targets and makefile (`fuzz/corpus/` stays: the cargo-fuzz targets use it); 18 of `scripts/` |
+| `legacy/hybrid/` | `hybrid.mk`, the harness (`harness/`), the golden generators (`golden/`), `audit_event.c` and `module/empty.c`, which only the hybrid compiled |
+| Stayed in `scripts/` | `sign_module.sh`; `gen_p11_thunks.py`, the mechanism database the Rust table is generated from (`gen_mechs_rs.py`); the three KAT extractors behind `tests/vectors/`; the pkcs11-check scripts; `ci_install_openssl_fips.sh`; the docs checks (5f's) |
+| Stayed in `tests/` | `abi/` and the shell suites, which drive tools by their C names and run against either build |
+| New | the top-level `Makefile`; `tests/install_check.sh`; `legacy/README.md`; `gui/Makefile`'s `tests` and `check` |
+
+The legacy `Makefile` now runs from `legacy/`: its own tree is `./`, the rest `../` (paths rewritten by script, then checked by building and running the C suite). The C reads some files relative to its working directory; six links in `legacy/` point at the copies that stayed (`kat/cavp`, `fuzz/corpus`, `tests/{vectors,fixtures,wycheproof,tpm2-stub.sh}`). Its `install`, `uninstall`, `dist` and `dist-verify` refuse to run: the first two would replace the pqHSM layout with the C's.
+
+The top-level `Makefile` is Cargo alone:
+- `make [PROFILE=all-mechanisms] [AUDIT=optional]` builds the module, service, tools and verifier into `target-release/`, copies them to `out/` and signs the module and service (fresh copies, as `sign_module.sh` refuses a signed file). `FEATURES` is `override`, so `make FEATURES=dev-bypass` cannot sign and install a bypassable module (DIV-034, which `install-pqhsm` refused).
+- `make test`: `cargo test --workspace` and the two `ffi` suites; a dev-bypass module (in `target/`) for `tests/abi` and the GUI's tests; and the tool suites (below).
+- `sudo make install` installs what `out/` holds and builds nothing, so root needs no toolchain: `install-pqhsm`'s layout plus the legacy install's state directories, conf file, capability and KAT file. `uninstall` as before.
+
+Found while verifying (the pinned image, as `freehsm`, not root as the harness ran):
+
+| Finding | Resolution |
+|---|---|
+| `token/tests/scenarios.rs` read the generators' copy of `store_scenarios.txt` at run time, through a path the first search missed | The comparison is gone: with the generators frozen, the golden copy is the only one. `pkiops/src/keys.rs`, which read `tools/pkiops.c`, holds C's names and rows as constants (review H1) |
+| `test_audit_key_diag` re-ran itself as `./tests/test_audit_key_diag`. Under `tests/abi` that path is the repository's `tests/`, where the hybrid's `make tests` had left a binary: the harness's 64 of 64 ran a different build as the child | It re-runs `/proc/self/exe`. As a non-root user its unwritable-directory case now runs against the Rust for the first time, and passes |
+| `make -C legacy tests` failed `test_input_validation`: since 5c it carries DIV-059 (minimum PIN length 8) and the oracle compiles it | The oracle compiles a copy with that comparison put back to C's 4; `tests/abi` keeps the Rust's |
+| `test_tpm` found no stub: it runs `sh tests/tpm2-stub.sh` from its working directory | Linked, with the other data |
+| `audit_switch.sh` against the Rust (the new tool suites): a stream audit target fails `C_Initialize`. DIV-001, which the harness had patched into its copy only | The script carries DIV-001; the oracle runs it with C's line put back (`AUDIT_SWITCH_C`) |
+
+Evidence, in the pinned image from a copy of the tree (`git ls-files`), as the unprivileged `freehsm` (runs in `pqHSM-runs/5d`, out4 and out5):
+- `cargo clippy --workspace --all-targets -- -D warnings` clean.
+- `make`: module, service, tools and verifier built and signed into `out/`; soname `libpqhsm.so`.
+- `make test`: the Rust suites and both `ffi` suites pass; `tests/abi` 64 of 64; the GUI's tests 6 of 6; the tool suites 8 of 8 (`fhsm_crypt_cli`, `pki_tools_algs`, `audit_switch`, `service_guards`, `service_budget`, `service_public`, `revocation_db`, `ocsp_delegated`).
+- `make -C legacy` and `make -C legacy tests` pass (no FAIL line), and `make -C legacy audit-switch` both sides.
+- `tests/install_check.sh`, as root: built, installed twice, layout, conf, KAT file, unit and soname as expected, uninstall leaves nothing; the installed tools and service pass their integrity check and stop at the provider (none in the image); a copy with one `.text` byte flipped is refused by the signature check, an untouched copy reaches the provider.
+
+Left for later: CI still calls the C build and `hybrid.mk` (5e rewrites it; Actions are off); the docs name the C build (5f); the audit switch's optional side needs a second build (5e, with the ABI tests in both profiles); `extract_topology.py` and the frozen hybrid's how-to (`PILOT_PLAYBOOK.md`) still describe the old layout.
+
+### Slice 5d review (architecture-critic, 2026-11-26)
+
+| # | Finding | Resolution |
+|---|---|---|
+| H1 | `cargo test --workspace` read `legacy/` (the pkiops names, the store script) | Constants; the comparison removed (above). `git grep legacy/ -- modernized/pqHSM` now finds only comments and one panic message |
+| M1 | `check_mech_codepoints.py` read `gen_p11_thunks.py` beside itself | It reads the root's `scripts/` |
+| M2 | An interrupted `make` left a new unsigned module beside the old `out/profile`, which `install` trusts | `sign` removes `out/profile` first and writes it last |
+| M3 | `make FEATURES=dev-bypass` overrode the `:=` | `override` |
+| M4 | The shell suites that drive the tools and the service ran only under the legacy build: since 5d nothing ran them against the Rust | `make test-tools` (part of `make test`): an all-mechanisms dev-bypass build in `target-tools/`, laid out as they expect in `out/stage`, runs eight of them. The audit switch's optional side is 5e's |
+| M5 | `legacy/hybrid/` lost the `modernized/**` REUSE annotation | Added to it |
+| L1, L3 | The legacy `dist`, `install` and `uninstall` still ran | They refuse |
+| L2 | `uninstall`'s warning named only `STATEDIR`; no `daemon-reload` | It names the conf and the unit; `daemon-reload` added |
+| L4 | `CARGO_TARGET_DIR` in the environment would move the dev-bypass build away from `$(DEV)` | `--target-dir` explicit |
+| L5 | `.gitignore` missed the legacy build's outputs; an empty `tests-support/` was left | Both fixed |
+| L6 | The module still built the staticlib only the hybrid linked | `crate-type = ["cdylib", "rlib"]` |
+| L7 | The golden regeneration messages named scripts that do not run at this commit | They name `0f481e9` |
+
+### Slice 5e: CI and images on Cargo (2026-12-02)
+
+Decision first (user, 2026-12-02): sanitizers on a pinned nightly, for the sanitizer and fuzz jobs only ("Pinned nightly, sanitizer jobs only (Recommended)"); 1.99.1 still builds everything shipped.
+
+| Where | What |
+|---|---|
+| `Dockerfile.build` → image `pqhsm-build` | Rust 1.99.1 as before; the nightly of 2026-11-10 (1.102.0, rustc, cargo, std and rust-src for `-Zbuild-std`, each archive checked against its SHA-256) under `/opt/rust/nightly`; cargo-deny 0.20.2, cargo-fuzz 0.13.2 and `reuse`; the entry point builds with `make` in a copy and hashes the signed outputs. Tag `debian13-20261006-rust1.99.1-nightly2026-11-10`, which `build-image.yml` derives and checks every workflow names; `:latest` only from main |
+| `Dockerfile.test` → image `pqhsm-test` | back from `legacy/`, renamed |
+| `ci.yml` | `lint` (rustfmt, clippy in both profiles and with `audit-optional`, cargo-deny, REUSE over pqHSM's own files, the bilingual docs, LICENSE and NOTICE, the code points, the generated mechanism table); `build` in both profiles (make, the ABI report against `testdata/abi`, `install_check.sh` with the tampered copy); `test` in both profiles (`make test`) and the audit switch's optional side; `sanitizers` (ASan, TSan: `scripts/sanitize.sh`); `fips-provider` (Debian's provider, `tests/abi` against the signed module in `FIPS=1` mode, the installed service to `/health`); `coverage` (the matrix, permissive and strict, in `pqhsm-test`, on the `test` job's dev-bypass module); `gui-smoke`; `reproducibility` (below) |
+| `pkcs11-check.yml`, `wycheproof.yml` | the dev-bypass Rust module for the unsigned runs (the release one ignores the bypass), the signed `make` output for the gated ones; Wycheproof's smoke job now runs on pull requests (its `if: push` matched no trigger, so it had never run) |
+| `fuzz.yml` | cargo-fuzz over the seven Rust targets (core 3, token 2, pki 2), seeded from `fuzz/corpus` and the crates' `seeds/` |
+| `baseline.yml`, `release.yml` | the version from the workspace, `make` (which signs), `out/libpqhsm.so`; the bin tarball carries `out/`'s module and binaries |
+| Deleted | `mirror.yml` (upstream's mirrors), `dist-verify.yml` (`make dist-verify`, retired with 5d) |
+| New | `legacy.yml` (by hand: `make -C legacy all tests`); `scripts/sanitize.sh`, `scripts/tsan.supp`; `scripts/check_mech_codepoints.py` back at the root, over the Rust's `const CK*_` |
+
+Reproducibility: the top-level `Makefile` builds the signed outputs with `RUSTFLAGS` set to exactly `--remap-path-prefix=<checkout>=/pqhsm` (the caller's flags replaced, review M2). The CI job rebuilds in another directory and compares with the `build` job's artifact, from another runner.
+
+Found while verifying (each job's `run:` steps, taken from the YAML, in fresh containers of the two images; `pqHSM-runs/5e`):
+
+| Finding | Resolution |
+|---|---|
+| **ASan: a stack-buffer overflow in the pair-wise self-test.** `selftest` `kem()` gave `EVP_PKEY_encapsulate` a 64-byte secret buffer; OpenSSL writes a key's whole secret whatever it is told, and an RSA key checked as ML-KEM (RSASVE) writes 256. C's `pairwise_mlkem` had the same buffer. Production passes each key its own family; the golden test mixes them on purpose | The sizes are asked first and an oversized secret refused before anything is written: FUNCTION_FAILED, C's result, so the golden holds. `evp.rs` `kem_export` has the pattern with its own ML-KEM-768 key only |
+| The pkcs11-check gate reads the profile from the module's `fhsm_build_fips_strict`; in the Rust build its reads are folded and the linker dropped it | `#[used]`: a local symbol in `.rodata`, the ABI report unchanged |
+| The coverage matrix still asserted C's manufacturer, library name and a readable ECDH secret | DIV-084's strings (the `Manufacturer` line itself, review M8); DIV-057's refusal is the pass |
+| pkcs11-check (signed, both profiles): nine ECDH tests derive `{SENSITIVE: False, EXTRACTABLE: True}` from a sensitive key | DIV-057; each read (CKR_TEMPLATE_INCONSISTENT, nothing else) and listed in `tests/pkcs11_check_known_failures.txt` with the reason |
+| `tests/abi` lines and `test_audit_key_diag`'s child set `OPENSSL_CONF=/dev/null` and the bypass, so under the provider 61 of 64 failed | `check.sh` `FIPS=1` strips both, as `run_fips_tests.sh` ran the C suite; the child honours `FIPS` |
+| The sanitizers could not link the module: `-z defs` refuses the runtime's symbols, which the instrumented executable provides | `module/build.rs` drops it only when `CARGO_CFG_SANITIZE` is set (a nightly build, never signed) |
+| TSan re-executes itself without ASLR; the container's default seccomp refuses `personality(2)` | The sanitizer job's container runs with `seccomp=unconfined` |
+| TSan: `fork_init` forks while another thread is inside the init, which TSan does not follow (the child hangs in its runtime) | It skips itself under `PQHSM_SANITIZER_THREAD`, which only `sanitize.sh thread` sets |
+| TSan reported a race between libcrypto's memcpy and memcmp in `EVP_MAC_fetch` (`audit/tests/props`): OpenSSL 3.5's lock-free reads are invisible without instrumentation | `called_from_lib:libcrypto.so.3`, whose real scope `tsan.supp` states (review M3) |
+| `cargo fuzz run` takes no `--locked` | Dropped |
+| cargo-deny refused six workspace crates' path dependencies as wildcards | `publish = false`, as the other nine |
+| rustfmt had never run: ten files drifted | Formatted with the pinned 1.99.1, in its own commit (`ef5af59`) |
+| A full `reuse lint` lists about 440 files never annotated (upstream's, `analysis/`, the fuzz corpus, a BSD-3-Clause text undeclared) | The job lints pqHSM's own files (`reuse lint-file`); the rest is open |
+
+Evidence, in the images built from this commit's Dockerfiles:
+- `lint`, `build` (both), `test` (both: the Rust suites, `tests/abi` 64 of 64, the GUI's 6, the tool suites 8 of 8), the audit switch's optional side, `fips-provider` (both: `tests/abi` 64 of 64 with the provider loaded, the service to `/health`), `coverage` (29 pass, 0 fail, 4 skip, both modes), `gui-smoke`, ASan and TSan (72 suites each, `fork_init` skipped under TSan) pass.
+- Reproducibility: the `build` job's `libpqhsm.so` `e700128c…` and its seven binaries rebuilt identically in another directory; `baseline.yml`'s two builds (the second from an empty target dir) give the same digest.
+- The seven fuzz targets, 60 s each: 1.1 to 8.9 million runs, no crash. Wycheproof smoke and the legacy oracle pass. pkcs11-check, dev-bypass module: 2502 passed, 11 failed, 157 xfailed, no crash; signed, gated: nist-approved-only 2502 passed, 11 failed, all 11 listed; all-mechanisms 2594 passed, 12 failed, all 12 listed (the nine DIV-057 entries above plus those of 2026-10-06).
+- Durations here (4 cores): lint 31 s, build 19 to 51 s, test 6 to 8 min, ASan 5 min, TSan 7 min, fips-provider 2 to 3 min, coverage 16 s, the signed pkcs11-check 14 to 17 min. GitHub's are measured once Actions are on.
+
+On GitHub (user, 2026-12-02: "yes, enable Actions and publish the images"): Actions enabled; `build-image.yml` (46764018871) and `test-image.yml` (46764027260) dispatched on the branch published `pqhsm-build` and `pqhsm-test`, public with the repository and pulled anonymously. On `ca1dfff`:
+- `CI` (46765249763): all 13 jobs green in 6 min 31 s, start to finish (Q21's open item). The longest jobs: TSan 5 min 29 s, `test` 4 min 34 s and 5 min 3 s, ASan 3 min 37 s; `reproducibility` matched the `build` job's artifact.
+- Wycheproof smoke (pull request, 46765249510) and the full run (46765330374); fuzz, 300 s per target (46765322580).
+- pkcs11-check, full corpus (46765311848, 38 min): gated, nist-approved-only 93580 tests, 11 failed, all 11 listed; all-mechanisms 93711 tests, 12 failed, all 12 listed; no crash.
+
+Left for later: the release key (`release.yml` imports upstream's `afchine-pubkey.asc`); the docs naming the old images, workflows and `make dist-verify` (`docs/AGD_PRE.md`, `REPRODUCIBLE_BUILD`, the Security Target: 5f); the full REUSE annotation.
+
+### Slice 5e review (architecture-critic, 2026-12-02)
+
+| # | Finding | Resolution |
+|---|---|---|
+| H1 | `baseline.yml`'s second build reused Cargo's target dir: it re-signed the first build | The target dir is removed first; the two builds agree |
+| M1 | The reproducibility job compared two builds in one container | Against the `build` job's artifact, rebuilt in another directory |
+| M2 | `REPRO` appended the caller's `RUSTFLAGS` to the signed build: a `--cfg feature="dev-bypass"` there got past `override FEATURES` | Replaced, not appended; `CARGO_ENCODED_RUSTFLAGS` and `CARGO_BUILD_RUSTFLAGS` unset |
+| M3 | The TSan suppression's comment overstated its narrowness | The comment states its scope; frames there are unsymbolized, so a function match would not hold |
+| M4 | The code-point regex skipped `u32`/`u64`-typed constants | Matched: 251 constants agree (233 before); the unprefixed `rv` codes named as not covered |
+| M5 | The PR's jobs name image tags that do not exist until the images are published; a branch dispatch overwrote `:latest` | The order is: publish both images from the branch, then CI. `:latest` from main only |
+| M6 | Wycheproof, pkcs11-check and fuzz have no pull-request trigger; the smoke job never ran | Smoke on pull requests; the other three dispatched on the branch for the exit evidence |
+| M7 | `dist-verify.yml` deleted while `docs/AGD_PRE.md` sends evaluators to `make dist-verify` | 5f, with the docs (the image's entry point is the outsider's build; `baseline.yml` the reference) |
+| M8 | The manufacturer check matched the library line | The `Manufacturer` line itself |
+| L1 | `sanitize.sh` ran only the workspace, not the two `ffi` suites | All three runs of `make test` |
+| L2 | `release.yml` ships unsigned tarballs when the GPG secret is missing, anchors only the module, ships the nist build's refusing service | Open: release policy, with the key |
+| L3 | `runuser` keeps the container's `HOME` | Not changed: nothing under test writes there (the local runs had an unwritable `HOME` too) |
+| L4 | `Dockerfile.test`'s header is stale and its base unpinned | Open |
+
+### Slice 5f: the docs (2026-12-03)
+
+Decisions first (user): scope, 2026-12-02, "Operator docs now, mark evaluation (Recommended)": the operator and developer docs rewritten for the Rust build, the FIPS and Common Criteria documents marked as describing the C until they are rewritten, the blog and the records left as history. The security contact, 2026-12-02, "GitHub private reporting (Recommended)": private vulnerability reporting enabled on `mor-sec/pqHSM`, and upstream's address and GPG key gone from `SECURITY.md` and `CONTRIBUTING.md`. `docs/index.md`, 2026-12-03, "Rewrite for pqHSM".
+
+| Where | What |
+|---|---|
+| README twins | The build (prerequisites on Debian 13, `make` targets, `make -C legacy` for developers only), the 105 mechanisms (92 approved; of the 13 others, 9 run only in `PROFILE=all-mechanisms` and 4 in no build), the build profile as the only mode switch, the evaluation rows marked as describing the C |
+| `docs/DEPLOYING_THE_SERVICE.md` | The installed paths and unit, the OpenSSL FIPS provider's real steps, the policy directory's mode, a system-wide all-mechanisms module, check 2 rewritten (below), the audit check as the `freehsm` user |
+| The tool manuals (`FHSM_{TOKEN,CSR,CA,SIGN,CRYPT,GUI}.md`) | The `pqhsm-*` names and old-name links, and how to run them on an installed host: full path, `--module /opt/freehsm/lib/libpqhsm.so`, as `freehsm`; keys a nist-approved-only build makes (`--alg ecdsa-p384`) |
+| `ARCHITECTURE`, `REPRODUCIBLE_BUILD` (twins), `TOKEN_STORE_FORMAT`, `RNG`, `DAEMON_PIN`, `P11_KIT_REMOTING`, `AUDIT_DURABILITY`, `THIRD_PARTY_CONSUMERS`, `REST_API_DESIGN`, `RATE_LIMIT`, `DEPENDENCIES`, `PKCS11_CHECK_CAMPAIGN`, `tests/wycheproof/README`, `contrib/p11-kit/README`, `CONTRIBUTING`, `SECURITY`, `DOC_INDEX` | The Rust build, crates and paths. The outsider's reproducible build under rootless podman (`--userns=keep-id:uid=2000,gid=2000`), checked to give the CI's digest |
+| Marked `<!-- pqhsm-doc: describes-c -->`, with a visible note | `AGD_OPE`, `AGD_PRE`, `ALC_CMC`, `ATE_FUN`, `AVA_VAN`, `EAL4_PLUS`, `FIPS_140_3` (and their `.fr`), `FIPS_140_3_SECURITY_TARGET`, `SIDE_CHANNEL`, `CST_LAB_SUBMISSION_CHECKLIST` |
+| Marked `<!-- pqhsm-doc: record -->`, with a visible note | `ROADMAP`, `REBRAND_CHECKLIST`, `PKCS11_CHECK_FINDINGS`, `OPENSSF_BEST_PRACTICES`, `POST_QUANTUM`, `COMPOSITE_SIGS_GAP`, and four plans |
+| `docs/index.md`, `_config.yml` | pqHSM's landing page; FreeHSM's blog listed as history. Pages is off |
+| `scripts/doc_audit.py` | Knows the `pqhsm-*` tools; skips a marked file only if it is on the `MARKED` list; a name found only under `legacy/` no longer makes a citation current. Runs in the CI lint job |
+| `scripts/gen_p11_thunks.py` | The FIPS column's text (which 4 mechanisms no build handles); `MECHANISMS.md` regenerated |
+| `Makefile` | The installed `freehsm.conf` drops `mode`; install warns when an old conf sets it, and when a nist-approved-only install leaves an all-mechanisms service behind; installs `DEPLOYING_THE_SERVICE.md` with the service, which the unit's `Documentation=` names. Uninstall shreds everything under the state directories and removes the unit's drop-ins |
+| `crypto/src/conf.rs` | Comment only: `mode` is not read |
+
+Found while verifying:
+
+| Finding | Resolution |
+|---|---|
+| Check 2 in the deployment guide expected 400 for a client-sent subject header. nginx's `proxy_set_header` replaces the header, so a correct proxy served the request (200), and 400 only meant a proxy that adds | The client claims another subject that owns another key: 403 with a correct proxy, 200 with one that does not set the header, 400 with one that adds |
+| The outsider's build under rootless podman could not write `out-dist` | `--userns=keep-id:uid=2000,gid=2000`; docker: `chmod a+w out-dist` |
+| `pqhsm-token migrate-zero-dek` (DIV-010) is the token crate's `tool` binary, which `make` neither builds nor installs; the installed `pqhsm-token` is the provisioning tool | `TOKEN_STORE_FORMAT.md` says how to build it, back up the store and run it as `freehsm` (checked: it builds and prints its usage). The two binaries sharing a name is open |
+| The RNG doc said SHA-256 conditions the pool; it is SHA2-384 | Corrected |
+| `THIRD_PARTY_CONSUMERS` gave the C's PKCS#11 URI | DIV-084's `model` and `manufacturer` beside it |
+| doc_audit counted a name present only in `legacy/`, so live citations of C files passed | Their `legacy/` paths; four C-era analyses marked as records; the French README's C to-do list removed (the English had none) |
+
+Evidence (`pqHSM-runs/5e`, batch7, `localhost/pqhsm-build:5e`): `check_doc_twins` 10 pairs, no difference; `doc_audit --build out/stage` no option and no path missing (`pqhsm-audit` not staged by `make test-tools`, so its flags are not checked); the lint job with the new step, and the all-mechanisms build job (`install_check.sh`: conf, docs, unit, uninstall leaving nothing) pass; actionlint 1.7.7 on `ci.yml` clean. An install sequence in the image: all-mechanisms then nist-approved-only over it with `mode = fips` added to the conf prints both warnings; uninstall removes the state directory, the drop-in directory and the service.
+
+Open: the release key (5e L2); the module's error messages cite `AGD_PRE` and `AGD_OPE` sections, which describe the C (`DOC_INDEX` says so); `systemd-creds` usage in `DAEMON_PIN` is not run here; ci.yml's coverage matrix still varies `FHSM_MODE`, which nothing reads; the two `pqhsm-token` binaries; the tools' default `--module ./libfreehsm.so`; the full REUSE annotation.
+
+### Slice 5f review (architecture-critic, 2026-12-03)
+
+| # | Finding | Resolution |
+|---|---|---|
+| H1 | Deployment check 2's expectation was backwards | Rewritten (above) |
+| H2 | The manuals' examples, run as written on an installed host, use a tool not on `PATH`, the wrong module, and as root leave root-owned files in the token directory that the service cannot open | A paragraph in each manual: full path, `--module`, `sudo -u freehsm` |
+| H3 | The documented zero-DEK recovery command is not installed | Build and run steps |
+| M1 | "Then `openssl fipsinstall`" was not enough to load the provider | The steps from `ci_install_openssl_fips.sh` |
+| M2 | Error messages cite the marked AGD documents | `DOC_INDEX` flags them; open |
+| M3 | The README's prerequisites were the C's (`/usr/local/ssl`) | Debian 13 packages |
+| M4 | An old conf keeps `mode` silently | Install warns |
+| M5 | A nist install over an all-mechanisms one leaves the service | Install warns; the guide says the module is system-wide |
+| M6 | doc_audit: any marker skipped any file; `legacy/` names counted; patterns too broad; `pqhsm-audit` unknown; not in CI | `MARKED` list, `legacy/` excluded, patterns narrowed, `pqhsm-audit` added, lint step |
+| M7 | Build prerequisites incomplete | build-essential, binutils, python3 |
+| M8 | `systemd-creds` usage untested | Open |
+| M9 | The walkthroughs' default composite key is refused by the default build | `--alg ecdsa-p384` |
+| M10 | `OPENSSF_BEST_PRACTICES` mixed upstream's entry with pqHSM's claims | Restored and marked as a record |
+| L1 | SHA-256 for SHA2-384 | Corrected |
+| L2 | `make -C legacy` mentions | Developers only, and the two probes said to be standalone |
+| L3 | "13 only in all-mechanisms" | 9 and 4, in the READMEs and the generator |
+| L4 | Uninstall missed `tokens/audit.key`, the logs and the drop-ins | Fixed, checked |
+| L5 | `make install` resets `/etc/freehsm`'s mode | Said in the guide |
+| L6 | The GUI doc lacked `0x80000009` | Added |
+| L7 | Three records had no visible note | Added |
+| L8 | README rows cite marked documents | Annotated |
+| L9 | The coverage matrix's `FHSM_MODE` is a no-op | Open |
+| L10 | `gen_p11_thunks` writes a C tree under `--root` | `CONTRIBUTING` says to use a scratch root |
+| Nits | Verify the unit after install; `pqhsm-audit`'s path and user; `DAEMON_PIN` wording; `digest.txt`'s contents; the `conf.rs` comment | Done |
+
+### Phase 6 exit: the UAT dry run (2026-12-03)
+
+User, 2026-12-03: "go, start the phase-exit UAT". Before handing over the checklist (`analysis/pqHSM/PHASE6_UAT.md`), each of the brief's four walkthroughs was run once on the all-Rust build, deployed by following `docs/DEPLOYING_THE_SERVICE.md` literally: a Debian 13 container booted with systemd 257, the `PROFILE=all-mechanisms` build installed by `make install`, the guide's FIPS provider steps, PIN block, credential and unit, nginx 1.26 with mTLS (`~/Projects/pqHSM-runs/uat`).
+
+| Finding | Resolution |
+|---|---|
+| **Every request through nginx answered 400 "refused".** The daemon reads `HTTP/1.1` only (as C's did) and nginx proxies HTTP/1.0 unless told; the audit log said `"reason":"version"`. The guide's nginx block had never been run against the daemon: `tests/proxy_nginx.sh` puts a Python stand-in behind nginx | `proxy_http_version 1.1;` in the guide's block, and in the test's three blocks, which say they copy it (the test passes with it, as an ordinary user) |
+| The guide never created the keys its policy names, and did not say the service signs with the composite mechanism only (C's did too): an ECDSA key in the policy answers 500 | A "The keys" step: `pqhsm-csr keygen`'s default, as `freehsm` |
+| The PIN block `unset` the SO PIN in the line after "keep the SO PIN" | It prints it, to be copied, before the `unset` |
+| `systemd-creds list` describes the calling shell ("No credentials passed") | `systemd-run -p LoadCredentialEncrypted=… systemd-creds list`, which shows what a unit receives (`weak` in a rootless container) |
+| The public listener (OCSP, `/certificates`) had neither a unit nor a proxy example. Found while wiring it: `--ca-cert` must be DER (a PEM refuses the start, DIV-083, though `pqhsm-ca` takes PEM); the OCSP key must be composite (an ECDSA CA answers every query `internalError`, logged nowhere) | A section with the drop-in, the nginx block and those three conditions |
+| Check 5 sent the auditor to `AGD_OPE` §4.4 (which describes the C) for the key | The `od` line that turns `audit.key` into the verifier's hex; and where a refusal's reason is (the `request_refused` event) |
+
+Not findings: the tools' hints name `fhsm-csr` and `fhsm-ca` (DIV-084 keeps the old names in hints for one release); an issued certificate's subject was double-encoded because the test's own `openssl req -subj` lacked `-utf8`.
+
+Evidence, a fresh container from the final image: `setup.sh` (the guide's steps) then every `bash` block of `PHASE6_UAT.md`, extracted and run verbatim: A, sign 200 (3 373 bytes), verify 200, the client naming itself 403, the two other-key refusals 403 and byte-identical, a subject not in the policy 403, an altered message 422; B, issued, the SAN and CRL URL in place; C, `/certificates` 200 and the CA's, OCSP good, revoked after `pqhsm-ca revoke` without a restart, another issuer's certificate unknown, GET 405; D, 7 logs contiguous and intact, the service's signatures naming web01, the refusals with their reasons, an altered record caught (rc 1). The GUI is the user's: it needs a display (its libraries resolve in the image).

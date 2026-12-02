@@ -2,7 +2,7 @@
 # .github/workflows/wycheproof.yml
 #
 # Nightly run of the Wycheproof crypto test vector suite against the
-# libfreehsm.so built from the current main branch. Publishes the
+# dev-bypass pqHSM module built from the current main branch. Publishes the
 # JSON report as a build artefact and fails the run if any "valid"
 # vector is rejected or any "invalid" vector is accepted.
 #
@@ -15,6 +15,9 @@ on:
   schedule:
     - cron: '0 2 * * *'  # nightly 02:00 UTC
   workflow_dispatch: {}
+  # the smoke job only (slice 5e: its `if: push` never matched a trigger, so it never ran)
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -22,9 +25,10 @@ permissions:
 
 jobs:
   wycheproof:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/${{ github.repository_owner }}/freehsm-c-build:debian13-20261006-rust1.99.1
+      image: ghcr.io/${{ github.repository_owner }}/pqhsm-build:debian13-20261006-rust1.99.1-nightly2026-11-10
       options: --user root
     steps:
       - uses: actions/checkout@v7
@@ -38,10 +42,11 @@ jobs:
         run: |
           pip3 install --break-system-packages python-pkcs11
 
-      - name: Build libfreehsm.so
+      # The dev-bypass module (DIV-034): the bypass variables below reach only that build
+      - name: Build the dev-bypass module as libfreehsm.so
         run: |
-          make clean
-          make
+          cargo build --release --locked --manifest-path modernized/pqHSM/Cargo.toml -p pqhsm-module --features pqhsm-module/dev-bypass
+          cp modernized/pqHSM/target/release/libpqhsm_module.so libfreehsm.so
 
       - name: Fetch Wycheproof vectors
         run: |
@@ -89,7 +94,7 @@ jobs:
   # The failure notice is its own job, on the runner, deliberately.
   #
   # The first version of it was a step inside the job above, which runs in
-  # freehsm-c-build:debian13-20261006-rust1.99.1. `gh` is on GitHub's hosted runners,
+  # pqhsm-build:debian13-20261006-rust1.99.1-nightly2026-11-10. `gh` is on GitHub's hosted runners,
   # not in an arbitrary container, so it failed with
   #
   #     gh: not found
@@ -168,9 +173,9 @@ jobs:
   wycheproof-smoke:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/${{ github.repository_owner }}/freehsm-c-build:debian13-20261006-rust1.99.1
+      image: ghcr.io/${{ github.repository_owner }}/pqhsm-build:debian13-20261006-rust1.99.1-nightly2026-11-10
       options: --user root
-    if: github.event_name == 'push'
+    if: github.event_name == 'pull_request'
     env:
       FHSM_INTEGRITY_ALLOW_UNSIGNED: '1'
       FHSM_KAT_ALLOW_FAIL: '1'
@@ -181,7 +186,8 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           pip3 install --break-system-packages python-pkcs11
-          make
+          cargo build --release --locked --manifest-path modernized/pqHSM/Cargo.toml -p pqhsm-module --features pqhsm-module/dev-bypass
+          cp modernized/pqHSM/target/release/libpqhsm_module.so libfreehsm.so
           chmod +x tests/wycheproof/fetch_vectors.sh tests/wycheproof/run_wycheproof.py
           tests/wycheproof/fetch_vectors.sh
           tests/wycheproof/run_wycheproof.py \

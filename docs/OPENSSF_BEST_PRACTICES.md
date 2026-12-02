@@ -1,5 +1,8 @@
 # OpenSSF Best Practices — answers for FreeHSM, passing level
 
+<!-- pqhsm-doc: record -->
+> **A record.** FreeHSM's answers for its OpenSSF entry, for the C, kept as they were; pqHSM has no entry.
+
 The project is registered as **[bestpractices.dev/projects/13190](https://www.bestpractices.dev/projects/13190)**.
 This file holds the answer to each of the 67 `passing` criteria, so the form can be
 filled in one sitting by the maintainer — the only person who can edit it.

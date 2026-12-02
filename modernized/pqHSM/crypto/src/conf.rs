@@ -2,11 +2,11 @@
 //! `include/fhsm_conf.h`). No business rule covers it; `tests/golden/cases.tsv` is the
 //! specification.
 //!
-//! A key ships in the file only if code reads it (#128): today `mode` (`src/fhsm_mode.c`) and
-//! `secure_heap_kb` (here). Lines are `key = value`; `#`, `;` and `[` start comments and sections,
-//! and `#` or `;` ends a value. Matching is exact: `modem` is not `mode`. The file is read as C's
-//! `fgets` with a 512-byte buffer read it, so a line longer than 511 bytes counts as several
-//! lines, and a line ends at a NUL byte.
+//! A key ships in the file only if code reads it (#128): today only `secure_heap_kb` (here); the
+//! C's `mode` (`src/fhsm_mode.c`) is not ported (Q16). Lines are `key = value`; `#`, `;` and `[`
+//! start comments and sections, and `#` or `;` ends a value. Matching is exact: `modem` is not
+//! `mode`. The file is read as C's `fgets` with a 512-byte buffer read it, so a line longer than
+//! 511 bytes counts as several lines, and a line ends at a NUL byte.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

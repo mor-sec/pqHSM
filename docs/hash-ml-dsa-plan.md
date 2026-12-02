@@ -1,5 +1,8 @@
 # HashML-DSA in the module — plan
 
+<!-- pqhsm-doc: record -->
+> **A record.** FreeHSM's plan for the C module, kept as it was.
+
 Status: stage 1 done, 2026-10-12: `tests/test_hash_ml_dsa` passes under
 `nist-approved-only` and `all-mechanisms`. Stage 2 done the same day, same
 two profiles, and the whole suite. Stage 3 done the same day: advertised in

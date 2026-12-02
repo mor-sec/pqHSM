@@ -1,5 +1,8 @@
 # Key management and file encryption — plan
 
+<!-- pqhsm-doc: record -->
+> **A record.** FreeHSM's plan for the C tool, kept as it was; pqHSM's `pqhsm-crypt` is described in FHSM_CRYPT.md.
+
 Status: accepted 2026-10-09. Stages 0 and 1 built the same day; stage 1 also
 brought, at the user's request, an attribute view for every object and
 operator-mode re-initialisation of a token seen empty. Stage 2 built

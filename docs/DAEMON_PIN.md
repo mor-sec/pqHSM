@@ -4,7 +4,9 @@ SPDX-FileCopyrightText: 2026 Simorgh Labs
 -->
 # Where the daemon's token PIN comes from (#111)
 
-**Status: decided, not built.** This closes the first of the three items left
+**Status: decided; option C is built.** `pqhsm-service` reads the PIN from the
+systemd credential (or, on a test rig, from `--pin-file`); options A and B below
+are not built, and when it refuses to start it names only the credential and `--pin-file`. This closes the first of the three items left
 open by `docs/REST_API_DESIGN.md`. It is step zero of the service: without an
 answer there is nothing to start.
 
@@ -23,9 +25,9 @@ they bound how much this decision can be worth.
 **The daemon logs in exactly once.** `t->logged_in` is set by
 `fhsm_token_login()` and cleared only by `fhsm_token_logout()` or
 `fhsm_token_close()`; there is no timeout and no expiry anywhere in
-`src/fhsm_session.c` or `src/fhsm_token.c`. Login state is per token per
+`legacy/src/fhsm_session.c` or `legacy/src/fhsm_token.c` (the C this was read from). Login state is per token per
 application, and the daemon is one application — measured in
-`probes/rest/03_login_shared`. So the PIN is needed for a few milliseconds at
+`legacy/probes/rest/03_login_shared`. So the PIN is needed for a few milliseconds at
 start-up and never again for the life of the process.
 
 **The secret that lives for the life of the process is the DEK, not the PIN.**
@@ -88,15 +90,15 @@ service this document is about.
 
 ### B. Sealed to the TPM with our own `fhsm_tpm_seal()`
 
-**What exists already.** `src/fhsm_tpm.c` seals a 32-byte secret and unseals it
-with no operator present; `fhsm_audit_key_provision()` in `src/fhsm_audit.c`
+**What exists already.** `legacy/src/fhsm_tpm.c` seals a 32-byte secret and unseals it
+with no operator present; `fhsm_audit_key_provision()` in `legacy/src/fhsm_audit.c`
 already uses exactly this to recover the audit chaining key at start-up. The
 machinery is written, tested, and has a substitute for hosts without a TPM.
 A 32-byte secret is *precisely* what `fhsm_tpm_seal` takes — the daemon PIN
 proposed above fits it with nothing left over.
 
 **What it costs.** Our sealing policy binds PCRs 0..7 — firmware, bootloader,
-kernel, initrd — as documented in `include/fhsm_tpm.h`. That is the right
+kernel, initrd — as documented in `legacy/include/fhsm_tpm.h`. That is the right
 policy for the DEK, where refusing to unseal after the boot chain changed is
 the entire point. For a daemon PIN it means:
 
@@ -169,7 +171,8 @@ already the deployment artefact.
 ## What the daemon refuses
 
 * **To start without a PIN source configured.** Not "start read-only", not
-  "start and ask later" — refuse, naming the three options.
+  "start and ask later" — refuse, naming the two sources it accepts: the
+  systemd credential (`LoadCredentialEncrypted=fhsm-pin:...`) or `--pin-file`.
 * **To accept the PIN in an argument or an environment variable it inherited.**
   The argument is the old rule. The environment is the new one: systemd's own
   documentation gives inheritance down the process tree as the reason
@@ -186,7 +189,7 @@ already the deployment artefact.
 
 ## Not measured here
 
-The unseal cost of option B on real hardware. `include/fhsm_tpm.h` estimates
+The unseal cost of option B on real hardware. `legacy/include/fhsm_tpm.h` estimates
 ~50 ms for the tpm2-tools spawn; there is no TPM in the environment where this
 was written, so that figure is inherited from the header, not measured. It only
 matters at start-up, once, alongside a `C_Initialize` that already costs
@@ -198,7 +201,7 @@ measured before the AGD quotes a start-up time.
 ## See also
 
 * `docs/REST_API_DESIGN.md` — the service this is step zero of.
-* `probes/rest/03_login_shared` — why one login covers the process's life.
-* `include/fhsm_tpm.h` — the PCR 0..7 sealing policy, and `FHSM_TPM_PCRS`.
+* `legacy/probes/rest/03_login_shared` — why one login covers the process's life.
+* `legacy/include/fhsm_tpm.h` — the PCR 0..7 sealing policy, and `FHSM_TPM_PCRS`.
 * [systemd credentials](https://systemd.io/CREDENTIALS/) and
   [`systemd-creds(1)`](https://man7.org/linux/man-pages/man1/systemd-creds.1.html).

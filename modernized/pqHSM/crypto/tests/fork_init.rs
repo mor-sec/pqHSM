@@ -19,6 +19,12 @@ unsafe extern "C" {
 }
 
 fn main() {
+    // TSan does not follow a fork taken while another thread is inside a call (the case under
+    // test): its child hangs in the runtime. scripts/sanitize.sh sets this; ASan and `make test` run it.
+    if std::env::var_os("PQHSM_SANITIZER_THREAD").is_some() {
+        println!("fork_init: skipped under ThreadSanitizer");
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("pqhsm-fork-init-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fifo = dir.join("conf.fifo");

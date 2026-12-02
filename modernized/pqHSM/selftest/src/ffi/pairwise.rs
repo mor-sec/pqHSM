@@ -182,6 +182,19 @@ fn kem(pkey: *mut EVP_PKEY) -> Step {
     unsafe {
         let e = Own::new(EVP_PKEY_CTX_new(pkey, null_mut()), EVP_PKEY_CTX_free)?;
         pos(EVP_PKEY_encapsulate_init(e.0, null()))?;
+        // The sizes first: OpenSSL writes a key's whole secret whatever capacity it is told (an
+        // RSA key's RSASVE secret is its modulus), and C's 64-byte buffer took it, out of bounds,
+        // for an RSA key checked as ML-KEM (found by ASan, slice 5e). Too large is C's result,
+        // FUNCTION_FAILED, before anything is written.
+        pos(EVP_PKEY_encapsulate(
+            e.0,
+            null_mut(),
+            &mut ct_len,
+            null_mut(),
+            &mut n1,
+        ))?;
+        holds(ct_len <= ct.len() && n1 <= ss1.len())?;
+        (ct_len, n1) = (ct.len(), ss1.len());
         pos(EVP_PKEY_encapsulate(
             e.0,
             ct.as_mut_ptr(),

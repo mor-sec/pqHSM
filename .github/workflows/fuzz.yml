@@ -1,13 +1,13 @@
 # ===========================================================================
 # .github/workflows/fuzz.yml
 #
-# Structured fuzzing on the PKCS#11 v3.2 parser surfaces (#191).
+# The cargo-fuzz targets of the Rust parsers (slice 5e; the C libFuzzer
+# harnesses they replaced are in legacy/fuzz/), on the pqhsm-build image's
+# pinned nightly.
 #
-#   on push to main : 5 min per harness, fail the workflow if any crash
-#                     is reproduced.
-#   on schedule     : 1 h per harness nightly, upload corpus + crashes
-#                     as workflow artifacts even on success.
-#   on dispatch     : manual run with custom duration via input.
+#   on push to main : 5 min per target; a crash fails the run.
+#   on schedule     : 1 h per target nightly; corpus and crashes uploaded.
+#   on dispatch     : the duration given.
 # ===========================================================================
 name: fuzz
 
@@ -15,21 +15,17 @@ on:
   push:
     branches: [main]
     paths:
-      - 'fuzz/**'
-      - 'src/fhsm_ecdsa_raw.c'
-      - 'src/fhsm_pq_params.c'
-      - 'src/fhsm_create_attrs.c'
-      - 'include/fhsm_ecdsa_raw.h'
-      - 'include/fhsm_pq_params.h'
-      - 'include/fhsm_attr_utils.h'
-      - 'include/fhsm_create_attrs.h'
+      - 'fuzz/corpus/**'
+      - 'modernized/pqHSM/core/**'
+      - 'modernized/pqHSM/token/**'
+      - 'modernized/pqHSM/pki/**'
       - '.github/workflows/fuzz.yml'
   schedule:
     - cron: '0 2 * * *'    # nightly at 02:00 UTC
   workflow_dispatch:
     inputs:
       duration:
-        description: 'Fuzz duration per harness, in seconds'
+        description: 'Fuzz duration per target, in seconds'
         required: false
         default: '300'
         type: string
@@ -40,87 +36,60 @@ permissions:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository_owner }}/pqhsm-build:debian13-20261006-rust1.99.1-nightly2026-11-10
+      options: --user root
     strategy:
       fail-fast: false
       matrix:
-        harness:
-          - fuzz_ecdsa_raw
-          - fuzz_pq_params
-          - fuzz_attr_template
-          - fuzz_create_attrs
-
+        include:
+          # seeds: relative to the repository root
+          - { crate: core,  target: create_attrs,    seeds: fuzz/corpus/create_attrs }
+          - { crate: core,  target: attr_template,   seeds: fuzz/corpus/attr_template }
+          - { crate: core,  target: ecdsa_raw,       seeds: fuzz/corpus/ecdsa_raw }
+          - { crate: token, target: token_file,      seeds: modernized/pqHSM/token/fuzz/seeds/token_file }
+          - { crate: token, target: store_plaintext, seeds: modernized/pqHSM/token/fuzz/seeds/store_plaintext }
+          - { crate: pki,   target: der_reader,      seeds: modernized/pqHSM/pki/fuzz/seeds/der_reader }
+          - { crate: pki,   target: der_inputs,      seeds: modernized/pqHSM/pki/fuzz/seeds/der_inputs }
+    env:
+      DIR: modernized/pqHSM/${{ matrix.crate }}/fuzz
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
-
-      - name: Install toolchain
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends \
-            clang libssl-dev make ca-certificates
-          clang --version
-
       - name: Pick fuzz duration
         id: dur
         run: |
-          # Push runs : 5 min per harness ; nightly : 1 h ; dispatch : input.
           case "${{ github.event_name }}" in
-            schedule)         echo "seconds=3600" >> "$GITHUB_OUTPUT" ;;
+            schedule)          echo "seconds=3600" >> "$GITHUB_OUTPUT" ;;
             workflow_dispatch) echo "seconds=${{ inputs.duration }}" >> "$GITHUB_OUTPUT" ;;
-            *)                echo "seconds=300"  >> "$GITHUB_OUTPUT" ;;
+            *)                 echo "seconds=300"  >> "$GITHUB_OUTPUT" ;;
           esac
-
-      - name: Build ${{ matrix.harness }}
-        run: |
-          # CI uses the system OpenSSL (libssl-dev = 3.x on Ubuntu 22.04+)
-          # rather than /usr/local/ssl ; override OPENSSL_PREFIX accordingly.
-          make -f fuzz/Makefile.fuzz \
-              OPENSSL_PREFIX=/usr \
-              FUZZ_CC=clang \
-              fuzz/${{ matrix.harness }}
-          ls -la fuzz/${{ matrix.harness }}
-
-      - name: Run ${{ matrix.harness }}
-        id: run
+      - name: Run ${{ matrix.crate }}/${{ matrix.target }}
         env:
-          # ASAN options : symbolize stacks, allow user-controlled malloc.
-          ASAN_OPTIONS: "abort_on_error=1:detect_leaks=1:symbolize=1:print_stacktrace=1"
-          UBSAN_OPTIONS: "abort_on_error=1:print_stacktrace=1:halt_on_error=1"
+          SECS: ${{ steps.dur.outputs.seconds }}
         run: |
-          set -euxo pipefail
-          # libFuzzer writes crashes in the cwd ; ensure it is dedicated.
-          mkdir -p fuzz/artifacts/${{ matrix.harness }}
-          cd fuzz/artifacts/${{ matrix.harness }}
-          ../../${{ matrix.harness }} \
-              ../../corpus/$(echo "${{ matrix.harness }}" | sed 's/^fuzz_//') \
-              -max_total_time=${{ steps.dur.outputs.seconds }} \
-              -print_final_stats=1 \
-              -rss_limit_mb=2048 \
-              -timeout=30 \
-              || (echo "Fuzz harness crashed or timed out"; ls -la; exit 1)
-
-      - name: Upload corpus + crashes (nightly)
+          export PATH=/opt/rust/nightly/bin:$PATH
+          mkdir -p "$DIR/corpus/${{ matrix.target }}"
+          cd "$DIR"
+          cargo fuzz run ${{ matrix.target }} corpus/${{ matrix.target }} \
+            "$GITHUB_WORKSPACE/${{ matrix.seeds }}" \
+            -- -max_total_time="$SECS" -print_final_stats=1 -rss_limit_mb=2048 -timeout=30
+      - name: Upload corpus and crashes (nightly)
         if: ${{ always() && github.event_name == 'schedule' }}
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.harness }}-corpus-${{ github.run_id }}
+          name: ${{ matrix.crate }}-${{ matrix.target }}-corpus-${{ github.run_id }}
           path: |
-            fuzz/corpus/${{ matrix.harness }}/
-            fuzz/artifacts/${{ matrix.harness }}/
+            ${{ env.DIR }}/corpus/${{ matrix.target }}/
+            ${{ env.DIR }}/artifacts/${{ matrix.target }}/
           retention-days: 30
           if-no-files-found: ignore
-
-      - name: Upload crashes only (push)
-        if: ${{ failure() && github.event_name == 'push' }}
+      - name: Upload crashes
+        if: ${{ failure() }}
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.harness }}-crash-${{ github.run_id }}
-          path: |
-            fuzz/artifacts/${{ matrix.harness }}/crash-*
-            fuzz/artifacts/${{ matrix.harness }}/leak-*
-            fuzz/artifacts/${{ matrix.harness }}/oom-*
-            fuzz/artifacts/${{ matrix.harness }}/timeout-*
+          name: ${{ matrix.crate }}-${{ matrix.target }}-crash-${{ github.run_id }}
+          path: ${{ env.DIR }}/artifacts/${{ matrix.target }}/
           retention-days: 90
           if-no-files-found: ignore

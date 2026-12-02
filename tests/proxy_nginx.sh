@@ -143,17 +143,20 @@ http {
             if (\$ssl_client_verify != SUCCESS) { return 403; }
             proxy_set_header X-FHSM-Client-Subject \$ssl_client_s_dn;
             proxy_pass http://unix:$W/run/service.sock:/;
+            proxy_http_version 1.1;
         }
         location /legacy/ {
             if (\$ssl_client_verify != SUCCESS) { return 403; }
             proxy_set_header X-FHSM-Client-Subject \$ssl_client_s_dn_legacy;
             proxy_pass http://unix:$W/run/service.sock:/;
+            proxy_http_version 1.1;
         }
         # The same thing with the one line omitted. Nobody should ship this;
         # it is here because a claim about a hole is worth no more than a
         # claim about a guard, and the guide makes one.
         location /unguarded/ {
             proxy_pass http://unix:$W/run/service.sock:/;
+            proxy_http_version 1.1;
         }
     }
 }

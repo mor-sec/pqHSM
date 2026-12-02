@@ -1,5 +1,8 @@
 # FreeHSM C --- Functional Test Documentation (CC EAL4+ ATE_FUN.1)
 
+<!-- pqhsm-doc: describes-c -->
+> **This document describes the C module.** It was written for FreeHSM's C, which pqHSM has replaced with a Rust rewrite (the C is kept in legacy/ as the test oracle). Its procedures, file names and worked examples are the C's; it is to be rewritten for the Rust in a later phase. The current build and installation are in README.md.
+
 **TOE :** FreeHSM Cryptographic Module (the version you built ; `v1.0.0-FIPS`
 in earlier drafts was a placeholder and never existed as a release)
 **CC class :** ATE (Tests) — components ATE_FUN.1 (functional tests) + ATE_COV.2 (analysis of coverage) + ATE_DPT.1 (testing: basic design)

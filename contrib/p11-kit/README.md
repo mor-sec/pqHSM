@@ -18,7 +18,7 @@ Two patch files, and only one of them is for submitting:
 ## The problem
 
 `p11-kit server` publishes a PKCS#11 module on a socket. Measured against
-FreeHSM with `probes/rest/07_kit_mechanisms`:
+FreeHSM with `legacy/probes/rest/07_kit_mechanisms`:
 
 ```
   ./libfreehsm.so                            72
@@ -147,4 +147,4 @@ Build in a short path. A long build directory produced four unexplained
 failures on Debian 13 that vanished under `/tmp` — unrelated to this patch, and
 noted in case it bites someone else.
 
-Ours is `probes/rest/07_kit_mechanisms`, which prints the before and after.
+Ours is `legacy/probes/rest/07_kit_mechanisms`, which prints the before and after.

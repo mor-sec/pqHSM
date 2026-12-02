@@ -5,7 +5,7 @@
 # release.yml (production releases) and CI.
 #
 # Output image:
-#   ghcr.io/${{ github.repository_owner }}/freehsm-c-build:debian13-<date>-rust<version>,
+#   ghcr.io/${{ github.repository_owner }}/pqhsm-build:debian13-<date>-rust<version>-nightly<date>,
 #   <date> being the day of ARG SNAPSHOT in Dockerfile.build and <version> its
 #   ARG RUST_VERSION (from 2026-11-13; before, debian13-<date>), and :latest.
 #
@@ -65,13 +65,15 @@ jobs:
           [ -n "$SNAP" ] || { echo "::error::no ARG SNAPSHOT in Dockerfile.build"; exit 1; }
           RUST=$(sed -n 's/^ARG RUST_VERSION=\([0-9.]*\)$/\1/p' Dockerfile.build)
           [ -n "$RUST" ] || { echo "::error::no ARG RUST_VERSION in Dockerfile.build"; exit 1; }
-          TAG=debian13-$SNAP-rust$RUST
+          NIGHTLY=$(sed -n 's/^ARG NIGHTLY=\([0-9-]*\)$/\1/p' Dockerfile.build)
+          [ -n "$NIGHTLY" ] || { echo "::error::no ARG NIGHTLY in Dockerfile.build"; exit 1; }
+          TAG=debian13-$SNAP-rust$RUST-nightly$NIGHTLY
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           # The workflows that build in the image must name this tag; a
           # SNAPSHOT moved without them would leave them on the old one.
-          if grep -l 'freehsm-c-build:debian13-' .github/workflows/*.yml \
-               | xargs grep -L "freehsm-c-build:$TAG" | grep -v build-image.yml; then
-              echo "::error::the workflows above do not use freehsm-c-build:$TAG"
+          if grep -l 'pqhsm-build:debian13-' .github/workflows/*.yml \
+               | xargs grep -L "pqhsm-build:$TAG" | grep -v build-image.yml; then
+              echo "::error::the workflows above do not use pqhsm-build:$TAG"
               exit 1
           fi
 
@@ -82,7 +84,7 @@ jobs:
           file: Dockerfile.build
           push: true
           tags: |
-            ghcr.io/${{ steps.meta.outputs.owner_lc }}/freehsm-c-build:${{ steps.meta.outputs.tag }}
-            ghcr.io/${{ steps.meta.outputs.owner_lc }}/freehsm-c-build:latest
+            ghcr.io/${{ steps.meta.outputs.owner_lc }}/pqhsm-build:${{ steps.meta.outputs.tag }}
+            ${{ github.ref == 'refs/heads/main' && format('ghcr.io/{0}/pqhsm-build:latest', steps.meta.outputs.owner_lc) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

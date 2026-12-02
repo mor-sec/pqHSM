@@ -1,5 +1,8 @@
 # A desktop interface for the PKI tools — plan
 
+<!-- pqhsm-doc: record -->
+> **A record.** FreeHSM's plan for the GUI, kept as it was; the GUI is described in FHSM_GUI.md.
+
 Status: proposed, 2026-10-02. Nothing here is built yet.
 
 ## What is being asked

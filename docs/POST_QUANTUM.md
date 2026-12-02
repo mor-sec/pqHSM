@@ -1,5 +1,8 @@
 # FreeHSM C --- Post-Quantum Support Matrix (v1.1.0)
 
+<!-- pqhsm-doc: record -->
+> **A record.** FreeHSM's matrix for its C v1.1.0, kept as it was; pqHSM's mechanisms are listed in MECHANISMS.md.
+
 | Algorithm | PKCS#11 ID | FIPS status | Provider | State |
 |---|---|---|---|---|
 | **ML-KEM-512/768/1024** | `CKM_ML_KEM*` (0x4021,0x4022) | ✅ FIPS 203 | OpenSSL 3.5 FIPS | **WIRED + tested** (`mlkem_e2e`) |

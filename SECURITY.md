@@ -1,10 +1,12 @@
 # Security Policy
 
-FreeHSM C is a cryptographic module : security vulnerabilities have direct impact on the confidentiality and integrity of every key managed by deployments.
+pqHSM is a cryptographic module : security vulnerabilities have direct impact on the confidentiality and integrity of every key managed by deployments.
 
 We take security reports seriously and aim to acknowledge every responsible disclosure within **5 business days**.
 
-Project lead : **Afchine Madjlessi** ([`afchine.mad@gmail.com`](mailto:afchine.mad@gmail.com))
+Report vulnerabilities in pqHSM privately, through GitHub: [Report a vulnerability](https://github.com/mor-sec/pqHSM/security/advisories/new) (see below).
+
+The advisories that follow are FreeHSM's, for its C, kept as a record. pqHSM derives from FreeHSM 2.6.0, which carries every fix they describe.
 
 ---
 
@@ -121,10 +123,9 @@ after, which is the mechanism this section describes. The
 that day did not survive, so what is established is the artifact's existence,
 its date and that it was signed, not the size of the edit.
 
-The check itself is still exercised on every run of `make test-integrity`,
-which signs `tests/test_integrity`, flips a byte and requires the refusal —
-the only place in the suite that runs the integrity check without
-`FHSM_INTEGRITY_ALLOW_UNSIGNED`.
+The check itself is still exercised in CI by `tests/install_check.sh`, which
+installs the signed module, flips one `.text` byte in a copy and requires the
+refusal — run with `FHSM_INTEGRITY_ALLOW_UNSIGNED` unset.
 
 **Disclosure decision : no CVE.** The project holds no certificate and
 has no known production deployments. The defect is disclosed transparently via :
@@ -221,7 +222,7 @@ defect is in the release path.
 back and fails the release if it is all zeros; the build is compared against a
 committed reproducibility reference and the workflow refuses to publish without
 one. Three further occurrences of the same swallowed-failure shape were found
-and fixed in `ci.yml` (twice) and `scripts/release.sh`.
+and fixed in `ci.yml` (twice) and `legacy/scripts/release.sh`.
 
 **Detection.** For any release, before trusting it:
 
@@ -413,7 +414,7 @@ every token object, caused by an ordinary typing mistake.
 **Fixed.** The store is re-encrypted only while the DEK is actually known and
 the objects loaded; otherwise the encrypted store on disk is copied as it is.
 Changing an object after a logout is refused with `CKR_USER_NOT_LOGGED_IN`,
-as before the first login. `tests/test_wrong_pin_store.c` checks both cases
+as before the first login. `legacy/tests/test_wrong_pin_store.c` checks both cases
 from the file; it fails three times without the fix.
 
 **If you ran an affected version.**
@@ -432,7 +433,7 @@ from the file; it fails three times without the fix.
 
 **Found by** reading the token store while designing `C_FindObjectsInit`
 for public objects before login: the store's notion of "the DEK is known"
-did not match the login state. Confirmed by `tests/test_wrong_pin_store.c`
+did not match the login state. Confirmed by `legacy/tests/test_wrong_pin_store.c`
 on v2.5.0.
 
 **Timeline.** Present since v1.1.0 (2026-06-11), the first public release.
@@ -467,6 +468,8 @@ object-store defect above, which goes through the same function.
 ---
 
 ## Supported versions
+
+pqHSM has no release yet; `main` is supported. The table is FreeHSM's, for the C:
 
 | Version | Supported |
 |---|---|
@@ -505,9 +508,8 @@ in a tidying pass afterwards.
 
 Instead :
 
-1. Email [`afchine.mad@gmail.com`](mailto:afchine.mad@gmail.com) with subject prefix `[FreeHSM-SECURITY]`.
-2. Encrypt the body with the maintainer's GPG public key (fingerprint below).
-3. Include :
+1. Open a private report: [Report a vulnerability](https://github.com/mor-sec/pqHSM/security/advisories/new) (the repository's *Security* tab). Only you and the maintainers see it until an advisory is published.
+2. Include :
    - A description of the vulnerability.
    - The affected version(s) and architecture(s).
    - A proof-of-concept (PoC) or reproduction steps.
@@ -550,7 +552,7 @@ We follow CVSS v3.1. Examples relevant to a PKCS#11 module :
    - Patched tags are pushed (`v1.1.<patch>-FIPS`).
    - A signed advisory is published on the project's GitHub Security Advisories page.
    - The reporter is credited in the advisory (unless they declined).
-   - The `CHANGELOG.md` is updated with a `### Security` entry citing the CVE.
+   - The release notes carry a `### Security` entry citing the CVE.
 
 ---
 
@@ -559,7 +561,7 @@ We follow CVSS v3.1. Examples relevant to a PKCS#11 module :
 Even with the latest patches applied, the following operational controls are **mandatory** to keep the certified configuration valid :
 
 - `FHSM_INTEGRITY_ALLOW_UNSIGNED` MUST NOT be set in production.
-- `FHSM_MODE=fips` MUST be set for any deployment claiming FIPS 140-3 conformance.
+- A deployment claiming FIPS 140-3 conformance MUST run a default `make` build (`PROFILE=nist-approved-only`). The build profile is the only mode switch; `FHSM_MODE` is not read.
 - TPM 2.0 sealing (`FHSM_TPM_SEALING=1`) is RECOMMENDED for any deployment storing long-lived keys.
 - Audit log MUST be reviewed at least weekly ; alarms on `FHSM_EV_INTEGRITY_FAIL`, `FHSM_EV_KAT_REPORT (rv != OK)`, `FHSM_EV_LOGIN_LOCKED` MUST be paged.
 
@@ -574,37 +576,6 @@ The following are NOT considered vulnerabilities :
 - Issues affecting only the integrity bypass (`FHSM_INTEGRITY_ALLOW_UNSIGNED=1`).
 - Issues that require root access on the host (out-of-boundary attacker per FIPS 140-3 §7.7).
 - Issues in third-party dependencies (OpenSSL FIPS provider, tpm2-tools, etc.) — please report those upstream.
-- Issues in mechanisms exposed only when `FHSM_MODE=legacy` (the operator has explicitly opted out of FIPS-strict).
+- Issues in mechanisms exposed only by a `PROFILE=all-mechanisms` build (the operator has explicitly opted out of the NIST-approved set).
 
 ---
-
-## GPG public key
-
-```
-pub   ed25519 2026-06-12 [SCA] [expires: 2028-06-11]
-      743A 6A59 04A1 461A 6464 08DE 4856 0162 DBBF 28A2
-uid           [ultimate] Afchine Madjlessi <afchine.mad@gmail.com>
-sub   cv25519 2026-06-26 [E] [expires: 2028-06-11]
-      9813 876A 34BA DD4A 0A50 915E 7EAC 4BA5 5574 DBE8
-```
-
-The key is published and verified on [`keys.openpgp.org`](https://keys.openpgp.org/search?q=afchine.mad%40gmail.com) (search by `afchine.mad@gmail.com`) and on `keyserver.ubuntu.com`.
-
-To encrypt a vulnerability report :
-
-```bash
-# By email (the published verification on keys.openpgp.org makes this
-# work via --auto-key-locate keyserver)
-gpg --auto-key-locate keyserver --locate-key afchine.mad@gmail.com
-gpg --encrypt --armor --recipient afchine.mad@gmail.com report.txt
-
-# Or by primary-key fingerprint (no email lookup needed)
-gpg --encrypt --armor \
-    --recipient 743A6A5904A1461A646408DE48560162DBBF28A2 report.txt
-```
-
-GnuPG automatically selects the encryption subkey `9813876A34BADD4A0A50915E7EAC4BA55574DBE8` for the encryption operation ; the primary key `743A6A5904A1461A646408DE48560162DBBF28A2` remains sign / certify / authenticate only.
-
-### Encryption subkey added in response to an external report
-
-The encryption subkey was added on 2026-06-26 following a vulnerability report from a third party who could not encrypt their report to the maintainer because the published primary key was sign-only. The gap is fixed in this revision ; the change is logged here so any future reporter can verify the encryption capability has been continuously available from this date onward.

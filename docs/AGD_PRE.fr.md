@@ -1,5 +1,8 @@
 # FreeHSM C — Procédures préparatoires (CC EAL4+ AGD_PRE.1)
 
+<!-- pqhsm-doc: describes-c -->
+> **Ce document décrit le module C.** Il a été écrit pour le C de FreeHSM, que pqHSM a remplacé par une réécriture en Rust (le C est conservé dans legacy/ comme oracle de test). Ses procédures, noms de fichiers et exemples sont ceux du C ; il sera réécrit pour le Rust dans une phase ultérieure. La construction et l'installation actuelles sont décrites dans README.fr.md.
+
 > **Non certifié.** FreeHSM est construit selon les
 > exigences FIPS 140-3 niveau 1 et Critères Communs EAL4+, et documenté selon
 > leurs méthodologies. Un

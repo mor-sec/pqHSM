@@ -2,22 +2,22 @@
 # Copyright 2026 Afchine Madjlessi <afchine.mad@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 # ===========================================================================
-# Dockerfile.test --- PKCS#11 test runtime for FreeHSM C CI.
+# Dockerfile.test --- PKCS#11 test runtime for pqHSM CI (image pqhsm-test).
 #
 # Consumed by .github/workflows/ci.yml at jobs
 #   - test-coverage-matrix : runs tests/coverage_matrix.sh against
 #                            the .so artifact produced by the `build`
-#                            job in the freehsm-c-build container.
+#                            job in the pqhsm-build container.
 #   - test-fips-mode       : same script with FHSM_MODE=fips set.
 #
 # Goal : carry just enough PKCS#11 tooling for the harness scripts
 # while staying intentionally minimal. The build toolchain stays in
-# Dockerfile.build (freehsm-c-build:debian13-openssl-3.5). The test
+# Dockerfile.build (pqhsm-build). The test
 # image consumes a prebuilt libfreehsm.so via the artifact
 # upload/download cycle.
 #
 # Published by .github/workflows/publish-test-image.yml as :
-#     ghcr.io/<owner>/freehsm-c-test:debian13-pkcs11-tools
+#     ghcr.io/<owner>/pqhsm-test:debian13-pkcs11-tools
 #
 # Versioning : the tag debian13-pkcs11-tools tracks the Debian base
 # release line. When Debian publishes a new point release we rebuild
@@ -28,9 +28,9 @@
 
 FROM debian:13-slim
 
-LABEL org.opencontainers.image.title="freehsm-c-test"
-LABEL org.opencontainers.image.description="PKCS#11 test runtime for FreeHSM C CI"
-LABEL org.opencontainers.image.source="https://github.com/afchine1337/freehsm"
+LABEL org.opencontainers.image.title="pqhsm-test"
+LABEL org.opencontainers.image.description="PKCS#11 test runtime for pqHSM CI"
+LABEL org.opencontainers.image.source="https://github.com/mor-sec/pqHSM"
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 ENV DEBIAN_FRONTEND=noninteractive

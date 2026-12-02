@@ -1,5 +1,8 @@
 # FreeHSM C --- Common Criteria EAL4+ Target of Evaluation
 
+<!-- pqhsm-doc: describes-c -->
+> **This document describes the C module.** It was written for FreeHSM's C, which pqHSM has replaced with a Rust rewrite (the C is kept in legacy/ as the test oracle). Its procedures, file names and worked examples are the C's; it is to be rewritten for the Rust in a later phase. The current build and installation are in README.md.
+
 **TOE name:** FreeHSM Cryptographic Module
 **TOE version:** 1.0.0-FIPS
 **Target EAL:** EAL4 augmented with ALC_FLR.2 (Flaw remediation) and AVA_VAN.5 (Advanced vulnerability analysis)

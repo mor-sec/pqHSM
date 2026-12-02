@@ -41,8 +41,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'src/**'
-      - 'include/**'
+      - 'modernized/pqHSM/**'
       - 'kat/**'
       - 'Makefile'
       - 'scripts/run_pkcs11_check.sh'
@@ -76,28 +75,19 @@ jobs:
              || (github.event_name == 'workflow_dispatch' && inputs.full_corpus))
             && '1' || '0' }}
     container:
-      image: ghcr.io/${{ github.repository_owner }}/freehsm-c-build:debian13-20261006-rust1.99.1
+      image: ghcr.io/${{ github.repository_owner }}/pqhsm-build:debian13-20261006-rust1.99.1-nightly2026-11-10
       options: --user root
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build + sign module
+      # The release module ignores the bypass and stops without the FIPS provider; this job
+      # measures the mechanisms under the default provider, so it takes the dev-bypass build
+      # (DIV-034), unsigned, run with FHSM_ALLOW_UNSIGNED as before.
+      - name: Build the dev-bypass module
         run: |
-          make clean
-          # Built at the default FHSM_MAX_OBJECTS. The -DFHSM_MAX_OBJECTS=4096
-          # override that used to be here dated from when the default was 64
-          # and the harness's object churn filled the store, cascading
-          # CKR_DEVICE_MEMORY across unrelated tests (FINDINGS I1 / F5). Both
-          # reasons are gone: session objects are destroyed on C_CloseSession
-          # since #125 -- the deeper fix the old comment asked for -- and the
-          # default is now 1024. Runs at the default show no cascade.
-          #
-          # It also has to go: since #127 the mlock'd arena must hold a full
-          # token of sensitive values, and 4096 of them would demand a 32 MiB
-          # locked arena, more than the usual RLIMIT_MEMLOCK allows.
-          make
-          make integrity
-          test -f libfreehsm.so
+          cargo build --release --locked --manifest-path modernized/pqHSM/Cargo.toml \
+            -p pqhsm-module --features pqhsm-module/dev-bypass
+          cp modernized/pqHSM/target/release/libpqhsm_module.so libfreehsm.so
 
       - name: Install harness (opensc + pkcs11-check)
         run: |
@@ -291,7 +281,7 @@ jobs:
              || (github.event_name == 'workflow_dispatch' && inputs.full_corpus))
             && '1' || '0' }}
     container:
-      image: ghcr.io/${{ github.repository_owner }}/freehsm-c-build:debian13-20261006-rust1.99.1
+      image: ghcr.io/${{ github.repository_owner }}/pqhsm-build:debian13-20261006-rust1.99.1-nightly2026-11-10
       options: --user root
     steps:
       - uses: actions/checkout@v7
@@ -303,17 +293,12 @@ jobs:
       - name: Debian OpenSSL FIPS provider, installed and activated
         run: bash scripts/ci_install_openssl_fips.sh
 
-      # PROFILE on every make, `make integrity` included: a bare make restores
-      # the default profile, and the harness would then measure the wrong
-      # module under the right name. FHSM_EXPECT_PROFILE below catches that
-      # by reading the profile out of the module.
+      # FHSM_EXPECT_PROFILE below reads the profile out of the module, so a build of the
+      # wrong profile under the right name is caught.
       - name: Build + sign module (${{ matrix.profile }})
         run: |
-          set -o pipefail
-          make clean
           make PROFILE=${{ matrix.profile }}
-          make PROFILE=${{ matrix.profile }} integrity
-          test -f libfreehsm.so
+          cp out/libpqhsm.so libfreehsm.so
 
       - name: Install harness (opensc + pkcs11-check)
         run: |

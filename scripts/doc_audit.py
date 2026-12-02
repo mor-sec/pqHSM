@@ -34,7 +34,7 @@ Usage:
     scripts/doc_audit.py [--build DIR]
 
 --build names a directory holding built tools (default: the repository root),
-because the flag check has to run them.
+because the flag check has to run them: `make test-tools` stages them in out/stage.
 """
 
 import argparse
@@ -44,11 +44,25 @@ import subprocess
 import sys
 
 TOOLS = ["fhsm-token", "fhsm-csr", "fhsm-ca", "fhsm-sign",
-         "fhsm-service", "freehsm-audit"]
+         "fhsm-service", "freehsm-audit",
+         # DIV-084: the installed names; the same binaries (real_flags)
+         "pqhsm-token", "pqhsm-csr", "pqhsm-ca", "pqhsm-sign", "pqhsm-crypt",
+         "pqhsm-service", "pqhsm-audit"]
 
 # History describes the past. A file it names may be long gone and the text
 # still correct.
 HISTORICAL = ("CHANGELOG.md", "RELEASE_v1")
+
+# The docs that may carry a `<!-- pqhsm-doc: ` marker (slice 5f, user decision
+# 2026-12-02): the evaluation documents, which still describe the C until they
+# are rewritten, and upstream's records.
+MARKED = {f"{d}{t}.md" for d in (
+    "AGD_OPE", "AGD_PRE", "ALC_CMC", "ATE_FUN", "AVA_VAN", "EAL4_PLUS",
+    "FIPS_140_3", "FIPS_140_3_SECURITY_TARGET", "SIDE_CHANNEL",
+    "CST_LAB_SUBMISSION_CHECKLIST", "ROADMAP", "REBRAND_CHECKLIST",
+    "PKCS11_CHECK_FINDINGS", "fhsm-crypt-plan", "hash-ml-dsa-plan",
+    "OPENSSF_BEST_PRACTICES", "POST_QUANTUM", "COMPOSITE_SIGS_GAP",
+    "classic-algorithms-plan", "fhsm-gui-plan") for t in ("", ".fr")}
 
 # Cited in issue drafts and gap analyses; they belong to other projects.
 FOREIGN = re.compile(
@@ -60,7 +74,10 @@ FOREIGN = re.compile(
     # a citation. Guarding the extractor is cheaper than reading the noise.
     r"\.fr\.md$|"
     # pkcs11-check's own tree, quoted in issue and PR drafts aimed at it.
-    r"docs/providers\.md$|tests/test_wrap_context_cache\.py$)")
+    r"docs/providers\.md$|tests/test_wrap_context_cache\.py$|"
+    # The OASIS headers, OpenSSL's cms.h, and the release-notes file name as a
+    # template.
+    r"^pkcs11[tf]\.h$|^cms\.h$|^RELEASE_vX\.Y\.Z\.md$)")
 
 STATUS = re.compile(
     r"not (yet )?(built|implemented|written|submitted|shipped|done)"
@@ -83,14 +100,23 @@ def doc_files(root):
     for d in (os.path.join(root, "docs"), root):
         for f in sorted(os.listdir(d)):
             if f.endswith(".md") and not f.startswith(HISTORICAL):
-                out.append(os.path.join(d, f))
+                path = os.path.join(d, f)
+                # Marked as describing the C or as a record (slice 5f): history.
+                # Only the listed docs: a marker anywhere else is audited anyway.
+                if f in MARKED:
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        if "<!-- pqhsm-doc: " in fh.read(2000):
+                            continue
+                out.append(path)
     return out
 
 
 def real_flags(build, tool):
-    path = os.path.join(build, "tools", tool)
+    # make test-tools stages them under their C names (fhsm-*)
+    name = tool.replace("pqhsm-", "fhsm-", 1)
+    path = os.path.join(build, "tools", name)
     if not os.path.exists(path):
-        path = os.path.join(build, "service", tool)
+        path = os.path.join(build, "service", name)
     if not os.path.exists(path):
         return None
     env = dict(os.environ, FHSM_INTEGRITY_ALLOW_UNSIGNED="1")
@@ -132,7 +158,10 @@ def check_paths(root):
         for name in fs + dirs:
             rel = os.path.relpath(os.path.join(r, name), root)
             have.add(rel)
-            have.add(name)
+            # legacy/ holds the C: a name found only there does not make a
+            # citation current. It counts when cited by its legacy/ path.
+            if rel.split(os.sep)[0] != "legacy":
+                have.add(name)
     pat = re.compile(
         r"`([A-Za-z0-9_./-]+\.(?:c|h|md|sh|py|service|yml|yaml|cnf|patch)|"
         r"(?:src|docs|tests|tools|include|kat|scripts|service|systemd|probes|"
@@ -220,7 +249,8 @@ def check_paths(root):
                 if any((p + ext) in have or os.path.basename(p + ext) in have
                        for ext in (".c", ".sh", ".py")):
                     continue
-                if any(x.endswith("/" + p) for x in have):
+                if any(x.endswith("/" + p) and not x.startswith("legacy/")
+                       for x in have):
                     continue
                 bad.append((p, os.path.basename(f), n))
     return bad
