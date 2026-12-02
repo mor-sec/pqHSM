@@ -58,6 +58,9 @@ intact.
 ```nginx
 location / {
     proxy_pass http://unix:/run/fhsm/service.sock;
+    # The daemon reads HTTP/1.1 only, and nginx proxies HTTP/1.0 unless told:
+    # without this line every request is 400 "refused" (reason "version").
+    proxy_http_version 1.1;
 
     # This line is the security boundary. proxy_set_header REPLACES any header
     # of the same name that the client sent, so setting it is also stripping
@@ -241,6 +244,10 @@ printf '%s' "$PIN" | systemd-creds encrypt --name=fhsm-pin - \
     /etc/credstore.encrypted/fhsm-pin.cred
 chmod 0600 /etc/credstore.encrypted/fhsm-pin.cred
 
+# 3. the SO PIN: copy it now to wherever your operators keep secrets,
+#    because the next line forgets it
+printf '%s\n' "$SO_PIN"
+
 unset PIN SO_PIN
 set -o history
 ```
@@ -258,12 +265,42 @@ After the first start, check that systemd was able to back the credential with
 unswappable memory rather than assuming it:
 
 ```bash
-systemd-creds list        # the fhsm-pin row must read "secure", not "weak"
+# what a unit given this credential receives: the row must read "secure", not "weak"
+systemd-run --wait --pipe -q \
+    -p LoadCredentialEncrypted=fhsm-pin:/etc/credstore.encrypted/fhsm-pin.cred \
+    systemd-creds list
 ```
+
+(`systemd-creds list` alone describes the shell that runs it, which has no
+credentials. In a rootless container the answer is `weak`: it cannot mount
+unswappable memory.)
 
 `weak` means it landed in ordinary swappable memory. `DAEMON_PIN.md` asks for
 this to be read rather than assumed, because a silent downgrade is exactly the
 kind this project keeps finding.
+
+### The keys
+
+The policy names keys by label, and they must exist on the token before a
+request can use them. The service signs and verifies with the composite
+ML-DSA-65 + Ed25519 mechanism only, as C's did, so make them with
+`pqhsm-csr keygen`'s default algorithm, as the token's owner:
+
+```bash
+read -rs PQHSM_PIN; export PQHSM_PIN     # the user PIN; skip if the token was made by the block above
+for k in tls-web01 tls-web02; do
+  sudo -u freehsm --preserve-env=PQHSM_PIN env PQHSM_TOKENS_DIR=/var/lib/freehsm/tokens \
+    /opt/freehsm/bin/pqhsm-csr keygen --label "$k" --module /opt/freehsm/lib/libpqhsm.so
+done
+unset PQHSM_PIN
+```
+
+A key of another algorithm (`--alg ecdsa-p384`, say) is accepted by the
+policy and then fails every request with a 500.
+
+The block above leaves nobody knowing the user PIN, by design. So make the keys
+in the same shell, before `unset PIN`, with `PQHSM_PIN="$PIN"` in place of the
+`read`; or keep the PIN for this step and only then put it in the credential.
 
 ### The policy
 
@@ -283,6 +320,50 @@ Then start it:
 systemctl daemon-reload
 systemctl enable pqhsm-service
 systemctl start pqhsm-service
+```
+
+### The public listener: certificates and OCSP
+
+Off unless given. In a drop-in (`systemctl edit pqhsm-service`), the whole
+command line again, with:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/opt/freehsm/libexec/pqhsm-service \
+    --socket /run/fhsm/service.sock --policy /etc/freehsm/policy \
+    --proxy-uid 33 --workers 8 --pool-max 16 \
+    --public-socket /run/fhsm/public.sock \
+    --ca-cert /var/lib/freehsm/ca/ca.der \
+    --revocation-db /var/lib/freehsm/ca/rev.db \
+    --ocsp-label root-ca
+```
+
+Three things the start checks, or the first request finds:
+
+* **`--ca-cert` is DER.** A PEM file refuses the start with "is not a
+  certificate" (DIV-083), though `pqhsm-ca` takes either. Convert with
+  `openssl x509 -in ca.pem -outform DER -out ca.der`.
+* **The `--ocsp-label` key is composite**, as for `/sign`: the responder signs
+  with that mechanism only, and a CA key of another algorithm answers every
+  query `internalError`. So a service-run responder belongs to a composite CA;
+  an ECDSA CA answers OCSP with `pqhsm-ca ocsp-respond`, file in and file out.
+  OpenSSL reads a composite response's status but cannot check its signature
+  (`FHSM_CA.md`, "What a verifier sees").
+* **The files are where the unit can read them.** `ProtectSystem=strict`
+  leaves the service `/var/lib/freehsm` and little else; the database is the
+  one `pqhsm-ca revoke --db` writes, as `freehsm`, and is re-read when it
+  changes.
+
+The proxy serves it without client certificates, plain HTTP being what OCSP
+clients ask:
+
+```nginx
+server {
+    listen 80;
+    location = /ocsp         { proxy_pass http://unix:/run/fhsm/public.sock; proxy_http_version 1.1; }
+    location = /certificates { proxy_pass http://unix:/run/fhsm/public.sock; proxy_http_version 1.1; }
+}
 ```
 
 ---
@@ -342,8 +423,18 @@ the body: that is the way round this route was built.
 **5. The audit log names the actor.**
 
 ```bash
-sudo -u freehsm /opt/freehsm/bin/pqhsm-audit verify /var/lib/freehsm/tokens <audit_key_hex_64>   # every log; the key: docs/AGD_OPE.md §4.4
-sudo -u freehsm grep '"event":"sign"' /var/lib/freehsm/tokens/audit.log.NNNNNN | tail -1
+# the chaining key is 32 bytes in tokens/audit.key; the verifier takes it as 64 hex digits
+K=$(sudo -u freehsm od -An -tx1 -v /var/lib/freehsm/tokens/audit.key | tr -d ' \n')
+sudo -u freehsm /opt/freehsm/bin/pqhsm-audit verify /var/lib/freehsm/tokens "$K"   # every log, and holes in the numbering
+sudo -u freehsm sh -c 'grep -h "\"event\":\"sign\"" /var/lib/freehsm/tokens/audit.log.*' | tail -1
+```
+
+A refused request tells the client only `refused`. Its reason is in the same
+log, as a `request_refused` event (`"reason":"version"`, `"not_authorised"`,
+and so on):
+
+```bash
+sudo -u freehsm sh -c 'grep -h request_refused /var/lib/freehsm/tokens/audit.log.*' | tail -3
 ```
 
 The `actor` field is the certificate subject. If it is empty on a request that

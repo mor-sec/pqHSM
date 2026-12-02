@@ -113,7 +113,7 @@ So retiring the C is not a move: the module, the service and the audit verifier 
 | 5e | **CI and images.** `ci.yml` rewritten on Cargo: clippy, rustfmt and cargo-deny for `lint`; build, sign and integrity; the ABI tests in both profiles and with the audit switch; the sanitizer jobs (decision §8.4); Wycheproof, pkcs11-check and fuzz against the all-Rust module; reproducibility as two builds with identical SHA-256. Images renamed `pqhsm-build` and `pqhsm-test`. `mirror.yml` deleted (upstream's GitLab and Codeberg mirrors). The oracle gets a manual `legacy.yml`. Actions re-enabled on the repository once the PR is green. CI duration measured (Q21's open item) | every workflow green on the PR; two CI builds byte-identical |
 | 5f | **Docs.** Scope decided in §8.4. At least: the build, install and deployment docs, `ARCHITECTURE.md`, `REPRODUCIBLE_BUILD.md` and the tool docs describe the Rust build; the README's status note updated | `scripts/check_doc_twins.py` and `doc_audit.py` pass; no operator doc tells anyone to run the legacy build |
 
-Then the phase exit: the §4 persona walkthroughs on the all-Rust build (manual UAT, the user), with Phase 5's GUI UAT, and the phase closed by the user.
+Then the phase exit: the §4 persona walkthroughs on the all-Rust build (manual UAT, the user), with Phase 5's GUI UAT, and the phase closed by the user. The checklist, with its environment and a result column: [`PHASE6_UAT.md`](PHASE6_UAT.md).
 
 ### 8.3 Evidence
 

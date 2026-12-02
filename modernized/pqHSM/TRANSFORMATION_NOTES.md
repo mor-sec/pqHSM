@@ -2214,3 +2214,20 @@ Open: the release key (5e L2); the module's error messages cite `AGD_PRE` and `A
 | L9 | The coverage matrix's `FHSM_MODE` is a no-op | Open |
 | L10 | `gen_p11_thunks` writes a C tree under `--root` | `CONTRIBUTING` says to use a scratch root |
 | Nits | Verify the unit after install; `pqhsm-audit`'s path and user; `DAEMON_PIN` wording; `digest.txt`'s contents; the `conf.rs` comment | Done |
+
+### Phase 6 exit: the UAT dry run (2026-12-03)
+
+User, 2026-12-03: "go, start the phase-exit UAT". Before handing over the checklist (`analysis/pqHSM/PHASE6_UAT.md`), each of the brief's four walkthroughs was run once on the all-Rust build, deployed by following `docs/DEPLOYING_THE_SERVICE.md` literally: a Debian 13 container booted with systemd 257, the `PROFILE=all-mechanisms` build installed by `make install`, the guide's FIPS provider steps, PIN block, credential and unit, nginx 1.26 with mTLS (`~/Projects/pqHSM-runs/uat`).
+
+| Finding | Resolution |
+|---|---|
+| **Every request through nginx answered 400 "refused".** The daemon reads `HTTP/1.1` only (as C's did) and nginx proxies HTTP/1.0 unless told; the audit log said `"reason":"version"`. The guide's nginx block had never been run against the daemon: `tests/proxy_nginx.sh` puts a Python stand-in behind nginx | `proxy_http_version 1.1;` in the guide's block, and in the test's three blocks, which say they copy it (the test passes with it, as an ordinary user) |
+| The guide never created the keys its policy names, and did not say the service signs with the composite mechanism only (C's did too): an ECDSA key in the policy answers 500 | A "The keys" step: `pqhsm-csr keygen`'s default, as `freehsm` |
+| The PIN block `unset` the SO PIN in the line after "keep the SO PIN" | It prints it, to be copied, before the `unset` |
+| `systemd-creds list` describes the calling shell ("No credentials passed") | `systemd-run -p LoadCredentialEncrypted=… systemd-creds list`, which shows what a unit receives (`weak` in a rootless container) |
+| The public listener (OCSP, `/certificates`) had neither a unit nor a proxy example. Found while wiring it: `--ca-cert` must be DER (a PEM refuses the start, DIV-083, though `pqhsm-ca` takes PEM); the OCSP key must be composite (an ECDSA CA answers every query `internalError`, logged nowhere) | A section with the drop-in, the nginx block and those three conditions |
+| Check 5 sent the auditor to `AGD_OPE` §4.4 (which describes the C) for the key | The `od` line that turns `audit.key` into the verifier's hex; and where a refusal's reason is (the `request_refused` event) |
+
+Not findings: the tools' hints name `fhsm-csr` and `fhsm-ca` (DIV-084 keeps the old names in hints for one release); an issued certificate's subject was double-encoded because the test's own `openssl req -subj` lacked `-utf8`.
+
+Evidence, a fresh container from the final image: `setup.sh` (the guide's steps) then every `bash` block of `PHASE6_UAT.md`, extracted and run verbatim: A, sign 200 (3 373 bytes), verify 200, the client naming itself 403, the two other-key refusals 403 and byte-identical, a subject not in the policy 403, an altered message 422; B, issued, the SAN and CRL URL in place; C, `/certificates` 200 and the CA's, OCSP good, revoked after `pqhsm-ca revoke` without a restart, another issuer's certificate unknown, GET 405; D, 7 logs contiguous and intact, the service's signatures naming web01, the refusals with their reasons, an altered record caught (rc 1). The GUI is the user's: it needs a display (its libraries resolve in the image).
